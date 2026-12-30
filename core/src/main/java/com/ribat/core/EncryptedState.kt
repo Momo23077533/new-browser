@@ -50,6 +50,7 @@ class GcmStateCodec(private val edition: Edition, private val key: SecretKey) : 
             policy.rules.forEach { out.writeUTF(it.hostPattern); out.writeUTF(it.pathPattern) }
             out.writeInt(policy.terms.size)
             policy.terms.forEach(out::writeUTF)
+            out.writeByte(policy.feeds.bits())
         }
         require(stream.size() <= 1_048_576)
         return header + salt + nonce + cipher.doFinal(stream.toByteArray())
@@ -71,8 +72,10 @@ class GcmStateCodec(private val edition: Edition, private val key: SecretKey) : 
             fun count() = data.readInt().also { require(it in 0..4096) }
             val rules = List(count()) { SiteRule(data.readUTF(), data.readUTF()) }
             val terms = List(count()) { data.readUTF() }
+            // Existing schema 1 records predate the optional feed byte.
+            val feeds = if (data.available() == 0) FeedSettings() else FeedSettings.fromBits(data.readUnsignedByte())
             require(data.available() == 0)
-            PolicySnapshot.restore(revision, schema, rules, terms)
+            PolicySnapshot.restore(revision, schema, rules, terms, feeds)
         }
     }
 }

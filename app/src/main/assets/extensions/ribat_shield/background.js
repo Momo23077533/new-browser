@@ -6,6 +6,12 @@ let experiment = false;
 let masks;
 let pending = Promise.resolve();
 const report = ribatBridge(state => {
+  current = null;
+  if (state.base.length !== 705 || !state.terms.length ||
+      !["shorts", "reels", "tiktok"].every(key => typeof state.feeds[key] === "boolean")) {
+    throw new Error("Invalid Shield revision");
+  }
+  current = ribatPolicy(state.base, state.terms, state.feeds);
   enabled = state.diagnostics;
   experiment = enabled && state.experiment;
   pending = pending.then(async () => {
@@ -21,13 +27,22 @@ const report = ribatBridge(state => {
       masks = null;
     }
   }).catch(() => report("Early mask unavailable"));
+}, () => {
+  enabled = experiment = false;
+  current = null;
 });
 
-browser.webNavigation.onHistoryStateUpdated.addListener(({ tabId, frameId }) => {
-  if (enabled && frameId === 0) {
-    browser.tabs.sendMessage(tabId, {ribathistory: true}).catch(() => {});
+function route({tabId, frameId, url}) {
+  if (frameId !== 0 || !current || !/^https?:/i.test(url)) return;
+  const {reason, target} = current.decide(url);
+  if (reason || target || enabled) {
+    browser.tabs.sendMessage(tabId, {
+      ribathistory: true, source: url, destination: reason ? blocked(reason) : target
+    }).catch(() => {});
   }
-});
+}
+browser.webNavigation.onHistoryStateUpdated.addListener(route);
+browser.webNavigation.onReferenceFragmentUpdated.addListener(route);
 
 // Both ends must be the local, operator-controlled test fixture.
 const origin = "http://127.0.0.1:8787";

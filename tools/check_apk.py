@@ -55,8 +55,20 @@ def verify(variant):
             check(item.filename.startswith("lib/arm64-v8a/"), f"Unexpected ABI {item.filename}")
             check(item.compress_type == zipfile.ZIP_DEFLATED, f"Stored library {item.filename}")
             check_elf(archive.read(item), item.filename)
-        for asset in ("manifest.json", "probe.js", "rms.js", "background.js", "fixture.html"):
-            archive.getinfo("assets/extensions/ribat_shield/" + asset)
+        for asset in ("manifest.json", "probe.js", "rms.js", "background.js", "fixture.html",
+                      "requests.js", "policy.js", "shorts.css", "reels.css", "blocked.html",
+                      "blocked.js", "bridge.js"):
+            name = "assets/extensions/ribat_shield/" + asset
+            check(archive.read(name) == (Path("app/src/main") / name).read_bytes(), f"Stale {asset}")
+        base = archive.read("assets/policy/ribat_base_blocklist.txt")
+        check(hashlib.sha256(base).hexdigest() ==
+              "61568fce3500b46f8e6db3d24677ae7868c323f8656f3dc8d87aa4d31cd1747b",
+              "Base rules differ from supplied file")
+        check(len(set(base.splitlines())) == 705, "Incomplete base rules")
+        terms = archive.read("assets/policy/terms.txt")
+        check(terms and terms == Path("app/src/main/assets/policy/terms.txt").read_bytes(),
+              "Explicit terms missing or stale")
+        print("  Verified Shield scripts, styles, 705 original rules and term list")
     manifests = list(Path("app/build/intermediates").glob(
         f"merged_manifest*/{variant}/**/AndroidManifest.xml"))
     check(manifests, "Missing merged manifest")

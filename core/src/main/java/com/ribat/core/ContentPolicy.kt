@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.ribat.core
+
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.Locale
+
+enum class Reason { SITE, TERMS, UNSAFE, SHORTS, REELS, TIKTOK, SCHEME, INVALID, WAITING }
+
+sealed interface Decision {
+    data object Allow : Decision
+    data class Redirect(val target: String) : Decision
+    data class Block(val reason: Reason) : Decision
+}
+
+internal fun String.within(domain: String) = this == domain || endsWith(".$domain")
+
+/** Compiled once. Exact lookups use hash buckets. Wildcard lookups walk DNS boundaries only. */
+class BaseIndex(lines: List<String>) {
+    private val exact = HashSet<String>()
+    private val suffix = HashSet<String>()
+    private val prefix = HashSet<String>()
+    private val paths = HashMap<String, MutableList<Pair<String, String?>>>()
+    private val schemes = HashSet<String>()
+
+    init {
+        for (line in lines) {
+            val item = line.trim().lowercase(Locale.ROOT)
+            require(item.isNotEmpty())
+            when {
+                "://" in item -> schemes.add(item)
+                item.startsWith("*.") -> suffix.add(WebUrls.host(item.drop(2)))
+                item.endsWith(".*") -> prefix.add(WebUrls.host(item.dropLast(2)))
+                '/' in item -> {
+                    val path = "/" + item.substringAfter('/').substringBefore('?')
+                    val query = if ('?' in item) {
+                        val pattern = item.substringAfter('?')
+                        require(pattern.startsWith('*') && pattern.endsWith('*'))
+                        Terms.normalize(pattern.trim('*'))
+                    } else null
+                    paths.getOrPut(WebUrls.host(item.substringBefore('/'))) { mutableListOf() }
+                        .add(path to query)
+                }
+                else -> exact.add(WebUrls.host(item))
+            }
+        }
+    }
+
+    fun listedScheme(input: String) = input.lowercase(Locale.ROOT) in schemes
+
+    fun matches(url: SiteUrl): Boolean {
+        val host = url.host.removePrefix("www.")
+        if (host in exact || url.host in exact) return true
+        var dot = url.host.indexOf('.')
+        while (dot > 0) {
+            if (url.host.substring(dot + 1) in suffix) return true
+            dot = url.host.indexOf('.', dot + 1)
+        }
+        dot = host.indexOf('.')
+        while (dot > 0) {
+            if (host.substring(0, dot) in prefix) return true
+            dot = host.indexOf('.', dot + 1)
+        }
+        val bucket = paths[host] ?: return false
+        val query = Terms.normalize(url.query)
+        return bucket.any { (path, token) ->
+            url.path.startsWith(path, ignoreCase = true) && (token == null || token in query)
+        }
+    }
+}
+
+object AddressBar {
+    private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+    private val port = Regex("""^[^/:\s]+:[0-9]{1,5}(?:/|$)""")
+
+    fun resolve(text: String): String {
+        val value = text.trim()
+        val authority = value.substringBefore('/').substringBefore('?').substringBefore('#')
+        return when {
+            port.containsMatchIn(value) -> "https://$value"
+            scheme.containsMatchIn(value) -> value
+            value.none(Char::isWhitespace) && ('.' in authority || authority.startsWith("[") ||
+                authority.equals("localhost", true)) -> "https://$value"
+            else -> "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
+        }
+    }
+}
+
+private val searchKeys = setOf("q", "query", "search_query", "p", "wd", "text", "search", "keyword", "keywords", "term", "s", "oq", "words")
+private val google = Regex("""(?:www\.|images\.|video\.|m\.)?google\.(?:com|[a-z]{2,3}|(?:com|co)\.[a-z]{2})""")
+private val yandex = Regex("""(?:www\.|m\.)?yandex\.(?:ru|com|com\.tr|by|kz|uz|az|eu)""")
+private val yahoo = Regex("""(?:[a-z]{2}\.)?(?:images\.|video\.)?search\.yahoo\.(?:com|co\.jp)""")
+
+private fun decode(value: String) = URLDecoder.decode(value, "UTF-8")
+private fun searchParts(raw: String): List<Pair<String, String>> =
+    raw.split('&').map { decode(it.substringBefore('=')).lowercase(Locale.ROOT) to it }
+
+class ContentPolicy(lines: List<String>, terms: List<String>) {
+    private val index = BaseIndex(lines)
+    private val words = terms.map(Terms::normalize).filter { ' ' !in it }.toSet()
+    private val phrases = terms.map(Terms::normalize).filter { ' ' in it }.toSet()
+
+    private fun explicit(value: String): Boolean {
+        val normalized = Terms.normalize(value)
+        return normalized.split(' ').any { it in words } ||
+            phrases.any { " $it " in " $normalized " }
+    }
+
+    fun decide(input: String, snapshot: PolicySnapshot): Decision {
+        val url = WebUrls.parse(input) ?: return Decision.Block(when {
+            index.listedScheme(input) -> Reason.SITE
+            input.startsWith("https:", true) || input.startsWith("http:", true) -> Reason.INVALID
+            else -> Reason.SCHEME
+        })
+        if (index.matches(url) || snapshot.matches(url)) return Decision.Block(Reason.SITE)
+        val host = url.host
+        val path = url.path.lowercase(Locale.ROOT)
+        val flags = snapshot.feeds
+        if (flags.tiktok && host.within("tiktok.com")) return Decision.Block(Reason.TIKTOK)
+        if (flags.shorts && host.within("youtube.com") && path.startsWith("/shorts")) {
+            return Decision.Block(Reason.SHORTS)
+        }
+        if (flags.reels && host.within("instagram.com") &&
+            (path.startsWith("/reels") || path.startsWith("/reel/") || path == "/reel")) {
+            return Decision.Block(Reason.REELS)
+        }
+        val uri = URI(input)
+        val parts = searchParts(uri.rawQuery.orEmpty())
+        if (explicit(host) || explicit(url.path) || parts.any { (key, raw) ->
+                key in searchKeys && explicit(decode(raw.substringAfter('=', "")))
+            } || explicit(uri.fragment.orEmpty())) {
+            return Decision.Block(Reason.TERMS)
+        }
+        val duck = host in setOf("duckduckgo.com", "www.duckduckgo.com", "safe.duckduckgo.com",
+            "html.duckduckgo.com", "lite.duckduckgo.com")
+        if (duck && "!safeoff" in url.query.lowercase(Locale.ROOT)) return Decision.Block(Reason.UNSAFE)
+        val route = path.trimEnd('/')
+        val (key, value) = when {
+            google.matches(host) && route in setOf("/search", "/images", "/videos", "/webhp", "/imghp", "/custom", "/m/search", "") ->
+                "safe" to "active"
+            host in setOf("bing.com", "www.bing.com", "m.bing.com") &&
+                (route in setOf("", "/search", "/images", "/videos") ||
+                    route.startsWith("/images/") || route.startsWith("/videos/")) -> "adlt" to "strict"
+            duck && route in setOf("", "/html", "/lite", "/search", "/i.js", "/v.js") -> "kp" to "1"
+            yahoo.matches(host) && route.startsWith("/search") -> "vm" to "r"
+            host == "search.brave.com" && route in setOf("/search", "/images", "/videos") ->
+                "safesearch" to "strict"
+            yandex.matches(host) && (route.startsWith("/search") || route.startsWith("/images") ||
+                route.startsWith("/video")) -> "family" to "yes"
+            else -> return Decision.Allow
+        }
+        val authority = if (duck) "safe.duckduckgo.com" else uri.rawAuthority
+        val fields = parts.filter { it.first != key && it.second.isNotEmpty() }.map { it.second }
+        val query = (fields + "$key=$value").joinToString("&")
+        val result = "https://" + authority + uri.rawPath.ifEmpty { "/" } + "?" + query +
+            (uri.rawFragment?.let { "#$it" } ?: "")
+        return if (result == input) Decision.Allow else Decision.Redirect(result)
+    }
+}

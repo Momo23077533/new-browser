@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
-function ribatBridge(configure) {
+function ribatBridge(configure, disconnected = () => {}) {
   let port;
   let revision = 0;
   let retry;
@@ -16,6 +16,7 @@ function ribatBridge(configure) {
   }
   function reconnect() {
     port = null;
+    disconnected();
     clearTimeout(retry);
     retry = setTimeout(connect, delay);
     delay = Math.min(delay * 2, 8000);

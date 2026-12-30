@@ -18,7 +18,11 @@ import com.ribat.core.ClockAnchor
 import com.ribat.core.ConsensusClock
 import com.ribat.core.HttpDates
 import com.ribat.core.PolicySnapshot
-import com.ribat.core.WebUrls
+import com.ribat.core.AddressBar
+import com.ribat.core.Decision
+import com.ribat.core.FeedSettings
+import com.ribat.core.Reason
+import org.mozilla.geckoview.AllowOrDeny
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,11 +34,11 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import java.net.URL
 import java.time.Instant
-import java.util.UUID
 
-enum class Profile(val title: String) { DEFAULT("Default"), A("Profile A"), B("Profile B") }
-
-class Tab(val profile: Profile, val contextId: String) {
+class Tab(val profile: Profile) {
+    val contextId = profile.id
+    var pendingLocation: String? = null
+    var blocked by mutableStateOf<Reason?>(null)
     val session = GeckoSession(GeckoSessionSettings.Builder().contextId(contextId).build())
     var address by mutableStateOf("")
     var back by mutableStateOf(false)
@@ -51,18 +55,23 @@ class Tab(val profile: Profile, val contextId: String) {
 class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = SecureState(app)
-    private val identities = app.getSharedPreferences("ribat.profiles", Context.MODE_PRIVATE)
+    private val catalog = Catalog(app)
+    val profiles get() = catalog.profiles
     private val clock = ConsensusClock(DeviceClock(app), HttpDates(), listOf(
         URL("https://www.google.com/generate_204"),
         URL("https://www.cloudflare.com/"),
         URL("https://www.mozilla.org/")
     ))
     private var anchor by mutableStateOf<ClockAnchor?>(null)
-    private var policy: PolicySnapshot? = null
-    private val stacks = Profile.entries.associateWith { mutableStateListOf<Tab>() }
-    var selected by mutableStateOf(Profile.DEFAULT)
+    private lateinit var rules: RuleAssets
+    private var policy by mutableStateOf<PolicySnapshot?>(null)
+    val feeds get() = policy?.feeds ?: FeedSettings()
+    var selected by mutableStateOf(profiles.first())
         private set
-    val tabs get() = stacks.getValue(selected)
+    val tabs get() = selected.tabs
+    val ready get() = shield.ready
+    var cleanup by mutableStateOf("")
+        private set
     val active get() = tabs.lastOrNull()
     val shield = Shield(runtime) { text -> active?.log(text) }
     var persistence by mutableStateOf("Opening secure state")
@@ -85,25 +94,29 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
                 lifecycle(intent.action?.substringAfterLast('.') ?: return)
             }
         }, screenEvents, ContextCompat.RECEIVER_NOT_EXPORTED)
+        catalog.pending.toList().forEach(::purge)
         updatePolicy()
         refreshTime()
     }
 
-    fun updatePolicy() {
-        if (busy) return
+    fun updatePolicy(settings: FeedSettings = feeds) {
+        if (busy || (policy != null && !shield.ready)) return
         busy = true
         scope.launch {
             try {
                 val previous = policy
                 val snapshot = withContext(Dispatchers.IO) {
                     if (previous == null) {
+                        fun asset(name: String) = app.assets.open("policy/$name")
+                            .bufferedReader().use { it.readLines() }
+                        rules = RuleAssets(asset("ribat_base_blocklist.txt"), asset("terms.txt"))
                         store.read() ?: PolicySnapshot.restore(1, 1).also(store::save)
-                    } else previous.next().also(store::save)
+                    } else previous.next(feeds = settings).also(store::save)
                 }
                 policy = snapshot
                 persistence = "State verified · schema ${snapshot.schemaVersion}"
-                if (previous == null) shield.install(snapshot.revision) { switch(Profile.DEFAULT) }
-                else shield.advance(snapshot.revision)
+                if (previous == null) shield.install(snapshot, rules, ::onReady)
+                else shield.advance(snapshot)
             } catch (error: Exception) {
                 persistence = "State unavailable · ${error.javaClass.simpleName}"
             } finally {
@@ -133,43 +146,119 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         }
     }
 
-    private fun identity(profile: Profile): String =
-        identities.getString(profile.name, null) ?: rotate(profile)
-
-    private fun rotate(profile: Profile): String {
-        val id = UUID.randomUUID().toString()
-        check(identities.edit().putString(profile.name, id).commit())
-        return id
+    private fun onReady() {
+        if (tabs.isEmpty()) newTab()
+        for (profile in profiles) for (tab in profile.tabs) {
+            val url = tab.pendingLocation ?: tab.address
+            if (url.isNotEmpty()) verifyLocation(tab, url, record = tab.pendingLocation != null)
+        }
     }
 
     fun switch(profile: Profile) {
+        if (!ready || profile !in profiles) return
         selected = profile
         if (tabs.isEmpty()) newTab()
     }
 
+    fun nameProfile(name: String, create: Boolean) {
+        val title = name.trim()
+        if (!ready || title.length !in 1..40 || profiles.any { it.title.equals(title, true) }) return
+        if (create) switch(catalog.create(title)) else catalog.rename(selected, title)
+    }
+
     fun newTab() {
+        if (!ready) return
         val tab = create(selected)
-        tab.session.open(runtime)
         tabs.add(tab)
-        tab.session.loadUri(shield.fixture)
+        tab.session.open(runtime)
+        tab.session.loadUri("about:blank")
+    }
+
+    fun selectTab(tab: Tab) {
+        if (ready && tabs.remove(tab)) tabs.add(tab)
+    }
+
+    private fun decision(tab: Tab, url: String): Decision {
+        val current = policy
+        if (!ready || current == null || tab !in tab.profile.tabs) return Decision.Block(Reason.WAITING)
+        return if (shield.internal(url)) Decision.Allow else rules.engine.decide(url, current)
+    }
+
+    private fun load(tab: Tab, url: String) {
+        if (!ready || tab !in tab.profile.tabs) return
+        val result = decision(tab, url)
+        if (result is Decision.Block) {
+            tab.blocked = result.reason
+            return
+        }
+        tab.blocked = null
+        tab.session.loadUri(if (result is Decision.Redirect) result.target else url)
+    }
+
+    // A history update can already have committed by the time we learn of it.
+    // Replace that entry so Back cannot repeatedly land on the rejected route.
+    private fun replaceLocation(tab: Tab, url: String) {
+        tab.session.load(GeckoSession.Loader().uri(url).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY))
+    }
+
+    private fun verifyLocation(tab: Tab, url: String, record: Boolean = true) {
+        if (tab !in tab.profile.tabs) return
+        if (!ready) {
+            tab.pendingLocation = url
+            return
+        }
+        tab.pendingLocation = null
+        when (val result = decision(tab, url)) {
+            is Decision.Block -> {
+                tab.session.stop()
+                tab.blocked = null
+                tab.address = ""
+                replaceLocation(tab, shield.blockedPage(result.reason))
+            }
+            is Decision.Redirect -> replaceLocation(tab, result.target)
+            Decision.Allow -> {
+                tab.address = if (shield.internal(url)) "" else url
+                if (record && tab.address.isNotEmpty()) catalog.visit(tab.profile, url)
+            }
+        }
     }
 
     private fun create(profile: Profile): Tab {
-        val tab = Tab(profile, identity(profile))
+        val tab = Tab(profile)
         shield.attach(tab)
         tab.session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                when (val result = decision(tab, request.uri)) {
+                    Decision.Allow -> return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                    is Decision.Block -> if (ready) tab.blocked = result.reason
+                    is Decision.Redirect -> load(tab, result.target)
+                }
+                return GeckoResult.fromValue(AllowOrDeny.DENY)
+            }
+
+            override fun onSubframeLoadRequest(
+                session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                val url = request.uri
+                val local = url.startsWith("blob:") || url.startsWith("data:") || url == "about:srcdoc"
+                val allowed = ready && tab in profile.tabs && (local || decision(tab, url) !is Decision.Block)
+                return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+            }
+
             override fun onLocationChange(
                 session: GeckoSession, url: String?,
                 perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
-                tab.address = if (url == shield.fixture) "" else url.orEmpty()
+                if (!url.isNullOrEmpty()) verifyLocation(tab, url)
             }
+
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                val stack = stacks.getValue(profile)
-                if (tab !in stack || uri.startsWith("moz-extension:")) return null
+                if (decision(tab, uri) !is Decision.Allow) return null
                 val child = create(profile)
-                stack.add(child)
+                profile.tabs.add(child)
                 return GeckoResult.fromValue(child.session)
             }
 
@@ -185,25 +274,60 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         tab.session.close()
     }
 
-    fun closeTab() {
-        if (tabs.size > 1) close(tabs.removeAt(tabs.lastIndex))
+    fun closeTab(tab: Tab) {
+        if (!ready || !tabs.remove(tab)) return
+        close(tab)
+        if (tabs.isEmpty()) newTab()
     }
 
-    fun clearProfile() {
-        val old = identity(selected)
+    private fun purge(id: String) {
+        // GeckoView dispatches this asynchronously and exposes no completion callback.
+        try {
+            runtime.storageController.clearDataForSessionContext(id)
+            catalog.cleared(id)
+            if (catalog.pending.isEmpty()) cleanup = ""
+        } catch (_: RuntimeException) {
+            cleanup = "Site data cleanup pending. Ribat will retry at next startup."
+        }
+    }
+
+    fun removeProfile(delete: Boolean) {
+        if (!ready || (delete && profiles.size == 1)) return
+        val old = selected
+        val index = profiles.indexOf(old)
         tabs.toList().forEach(::close)
         tabs.clear()
-        runtime.storageController.clearDataForSessionContext(old)
-        rotate(selected)
-        newTab()
+        catalog.retire(old, replace = !delete)
+        purge(old.id)
+        switch(if (delete) profiles.first() else profiles[index])
     }
 
-    fun navigate(input: String): Boolean {
-        val raw = input.trim()
-        val url = if ("://" in raw) raw else "https://$raw"
-        if (WebUrls.parse(url) == null) return false
-        active?.session?.loadUri(url) ?: return false
-        return true
+    fun navigate(input: String) {
+        if (input.isBlank() || !ready) return
+        active?.let { load(it, AddressBar.resolve(input)) }
+    }
+
+    fun fixture() {
+        val url = shield.fixture ?: return
+        active?.let { load(it, url) }
+    }
+
+    fun bookmark(url: String) {
+        if (ready && url.isNotEmpty()) catalog.bookmark(selected, url)
+    }
+
+    fun back() {
+        val tab = active ?: return
+        if (!ready) return
+        if (tab.blocked != null) tab.blocked = null else if (tab.back) tab.session.goBack()
+    }
+
+    fun forward() {
+        if (ready) active?.takeIf { it.forward && it.blocked == null }?.session?.goForward()
+    }
+
+    fun reload() {
+        if (ready) active?.takeIf { it.blocked == null }?.session?.reload()
     }
 
     fun lifecycle(label: String) {

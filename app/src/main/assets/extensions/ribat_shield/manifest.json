@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Ribat Shield",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@ribat.browser"
@@ -20,6 +20,8 @@
   "background": {
     "scripts": [
       "bridge.js",
+      "policy.js",
+      "requests.js",
       "background.js"
     ]
   },
@@ -34,9 +36,28 @@
         "bridge.js",
         "probe.js"
       ]
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "run_at": "document_start",
+      "css": [
+        "shorts.css"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.instagram.com/*"
+      ],
+      "run_at": "document_start",
+      "css": [
+        "reels.css"
+      ]
     }
   ],
   "web_accessible_resources": [
-    "rms.js"
+    "rms.js",
+    "blocked.html"
   ]
 }

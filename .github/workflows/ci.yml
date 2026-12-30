@@ -19,6 +19,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Bootstrap pinned Gradle from the verified distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          bash gradlew --version | tee reports/gradle.txt
+          grep -Fx 'Gradle 9.6.0' reports/gradle.txt
       - name: Check SDK components
         shell: bash
         run: |

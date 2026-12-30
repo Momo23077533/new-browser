@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+:root:not([data-ribat-show-reels]) :is(
+  a[href^="/reels" i], a[href^="/reel/" i], a[href*=".instagram.com/reel" i],
+  article:has(a[href^="/reel/" i]), [role="tab"]:has(a[href^="/reels" i])
+) { display: none !important; }

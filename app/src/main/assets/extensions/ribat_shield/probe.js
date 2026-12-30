@@ -12,7 +12,21 @@
   const tracks = new WeakMap();
   const seen = new WeakMap();
   const frames = new WeakMap();
+  browser.runtime.onMessage.addListener(message => {
+    if (message.ribathistory && message.source === location.href && message.destination) {
+      location.replace(message.destination);
+    }
+  });
+  let feeds;
+  function applyFeeds() {
+    if (!document.documentElement || !feeds) return;
+    document.documentElement.toggleAttribute("data-ribat-show-shorts", !feeds.shorts);
+    document.documentElement.toggleAttribute("data-ribat-show-reels", !feeds.reels);
+  }
+  document.addEventListener("DOMContentLoaded", applyFeeds, {once: true});
   const bridge = ribatBridge(state => {
+    feeds = state.feeds;
+    applyFeeds();
     if (enabled !== state.diagnostics) {
       enabled = state.diagnostics;
       if (enabled) start();

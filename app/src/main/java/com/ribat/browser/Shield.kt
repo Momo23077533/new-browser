@@ -5,14 +5,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
+import com.ribat.core.ContentPolicy
+import com.ribat.core.PolicySnapshot
+import com.ribat.core.Reason
+import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.WebExtension
 
+class RuleAssets(val lines: List<String>, val terms: List<String>) {
+    init { require(lines.size == 705 && terms.isNotEmpty()) }
+    val engine = ContentPolicy(lines, terms)
+}
+
 class Shield(private val runtime: GeckoRuntime, private val event: (String) -> Unit) {
     private val nativeApp = "ribat_shield"
     private val extensionId = "shield@ribat.browser"
-    private lateinit var extension: WebExtension
+    private var extension: WebExtension? = null
+    private lateinit var rules: RuleAssets
+    private lateinit var snapshot: PolicySnapshot
+    private var onSynchronized: () -> Unit = {}
     private var worker: WebExtension.Port? = null
     private val documents = mutableMapOf<Tab, WebExtension.Port>()
     var revision by mutableLongStateOf(0L)
@@ -25,27 +37,39 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         private set
     var status by mutableStateOf("Starting")
         private set
-    val fixture get() = extension.metaData.baseUrl + "fixture.html"
+    val ready get() = extension != null && worker != null && revision > 0 && backgroundAck == revision
+    val fixture get() = extension?.metaData?.baseUrl?.plus("fixture.html")
+    fun blockedPage(reason: Reason): String {
+        check(ready)
+        return requireNotNull(extension).metaData.baseUrl + "blocked.html#" + reason.name
+    }
 
-    fun install(initial: Long, ready: () -> Unit) {
-        revision = initial
+    fun internal(url: String): Boolean {
+        val base = extension?.metaData?.baseUrl ?: return false
+        return url == "about:blank" || url == fixture || url.substringBefore('#') == base + "blocked.html"
+    }
+
+    fun install(initial: PolicySnapshot, assets: RuleAssets, onReady: () -> Unit) {
+        rules = assets
+        snapshot = initial
+        revision = initial.revision
+        onSynchronized = onReady
         runtime.webExtensionController.ensureBuiltIn(
             "resource://android/assets/extensions/ribat_shield/", extensionId
         ).accept({ installed ->
             extension = requireNotNull(installed)
-            extension.setMessageDelegate(Bridge(null), nativeApp)
-            status = "Installed"
-            ready()
+            installed.setMessageDelegate(Bridge(null), nativeApp)
+            status = "Waiting for Shield"
         }, { error -> status = "Install failed: " + error?.javaClass?.simpleName })
     }
 
     fun attach(tab: Tab) {
-        tab.session.webExtensionController.setMessageDelegate(extension, Bridge(tab), nativeApp)
+        tab.session.webExtensionController.setMessageDelegate(requireNotNull(extension), Bridge(tab), nativeApp)
     }
 
     fun detach(tab: Tab) {
         documents.remove(tab)?.disconnect()
-        tab.session.webExtensionController.setMessageDelegate(extension, null, nativeApp)
+        tab.session.webExtensionController.setMessageDelegate(requireNotNull(extension), null, nativeApp)
     }
 
     fun configure(probe: Boolean, headers: Boolean) {
@@ -54,9 +78,10 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         broadcast()
     }
 
-    fun advance(next: Long) {
-        require(next > revision)
-        revision = next
+    fun advance(next: PolicySnapshot) {
+        require(next.revision > revision)
+        snapshot = next
+        revision = next.revision
         broadcast()
     }
 
@@ -70,8 +95,15 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
     }
 
     private fun send(port: WebExtension.Port) {
-        port.postMessage(JSONObject().put("ruleRevision", revision)
-            .put("diagnostics", diagnostics).put("experiment", experiment))
+        val flags = snapshot.feeds
+        val state = JSONObject().put("ruleRevision", revision)
+            .put("feeds", JSONObject().put("shorts", flags.shorts)
+                .put("reels", flags.reels).put("tiktok", flags.tiktok))
+            .put("diagnostics", diagnostics).put("experiment", experiment)
+        if (port === worker) {
+            state.put("base", JSONArray(rules.lines)).put("terms", JSONArray(rules.terms))
+        }
+        port.postMessage(state)
     }
 
     private inner class Bridge(private val tab: Tab?) :
@@ -87,6 +119,7 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
             }
             if (tab == null) {
                 val old = worker
+                backgroundAck = 0
                 worker = port
                 old?.disconnect()
             } else {
@@ -100,6 +133,7 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         override fun onDisconnect(port: WebExtension.Port) {
             if (tab == null && worker === port) {
                 worker = null
+                status = "Reconnecting"
                 backgroundAck = 0
             } else if (tab != null && documents[tab] === port) {
                 documents.remove(tab)
@@ -112,7 +146,12 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
             val payload = message as? JSONObject ?: return
             if (payload.optLong("ruleRevision") != revision) return
             when (payload.optString("type")) {
-                "ack" -> if (tab == null) backgroundAck = revision else tab.ack = revision
+                "ack" -> if (tab == null) {
+                    val first = !ready
+                    backgroundAck = revision
+                    status = "Active"
+                    if (first) onSynchronized()
+                } else tab.ack = revision
                 "metric" -> if (diagnostics) {
                     val text = payload.optString("value").take(140).filter { !it.isISOControl() }
                     if (tab == null) event(text) else tab.log(text)
