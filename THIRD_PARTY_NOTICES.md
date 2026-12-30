@@ -18,5 +18,6 @@ Copyright Google LLC. The [FIDO POM](https://dl.google.com/dl/android/maven2/com
 - Kotlin standard library and kotlinx.coroutines are provided by JetBrains and contributors under [Apache-2.0](core/LICENSE).
 - SnakeYAML is supplied by its contributors under [Apache-2.0](core/LICENSE).
 - JUnit 4.13.2 is test-only, under [EPL-1.0](https://www.eclipse.org/legal/epl-v10.html). Test libraries are excluded from release runtime.
+- [Robolectric 4.16.1](https://github.com/robolectric/robolectric) is an optional render-test dependency under the [MIT License](https://opensource.org/licenses/MIT).
 
 The CI reports include the resolved release dependency tree. Before distributing an APK outside the development team, accompany it with these notices, the module licenses, applicable transitive notices and the matching Ribat source snapshot available to every recipient. Private repository access alone does not provide source to outside recipients.

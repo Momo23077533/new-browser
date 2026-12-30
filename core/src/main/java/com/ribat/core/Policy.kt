@@ -128,6 +128,7 @@ class PolicySnapshot private constructor(
     rules: Collection<SiteRule>,
     terms: Collection<String>,
 ) : RuleMatcher {
+    init { require(rules.size <= 4096 && terms.size <= 4096) }
     val rules: List<SiteRule> = Collections.unmodifiableList(rules.toList())
     private val buckets = this.rules.groupBy { it.domain }
     val terms: List<String> = Collections.unmodifiableList(terms.map(Terms::normalize).distinct())
@@ -175,7 +176,8 @@ class PolicySnapshot private constructor(
             if (remote == null || local.day > remote.day ||
                 (local.day == remote.day && local.millis > remote.millis)) spent[rule.target] = local
         }
-        val merged = FocusState(other.focus.rules, spent, other.focus.untilUtcMs, focus.verifiedFloor)
+        val merged = FocusState(other.focus.rules, spent, other.focus.untilUtcMs,
+            maxOf(focus.verifiedFloor, other.focus.verifiedFloor))
         return next(other.rules, other.terms, other.feeds, merged)
     }
 

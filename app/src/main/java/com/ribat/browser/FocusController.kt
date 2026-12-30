@@ -24,12 +24,23 @@ import java.io.ByteArrayOutputStream
 
 /** Mutations and the single foreground cursor are confined to the main thread.
  * The writer commits immutable generations in order, even during rapid tab changes. */
-class FocusController(
+class FocusController private constructor(
     private val app: Application,
     private val scope: CoroutineScope,
     private val trusted: () -> Long?,
     private val publish: (PolicySnapshot) -> Unit,
 ) {
+    companion object {
+        private var owner: FocusController? = null
+
+        @Synchronized
+        fun acquire(app: Application, scope: CoroutineScope, trusted: () -> Long?,
+                    publish: (PolicySnapshot) -> Unit): FocusController {
+            check(owner == null) { "Focus already has a process owner" }
+            return FocusController(app, scope, trusted, publish).also { owner = it }
+        }
+    }
+
     private val store = SecureState(app)
     private val backup = PortableBackup(Edition(app.packageName))
     private val ledger = UsageLedger()
@@ -48,7 +59,7 @@ class FocusController(
         private set
     var transferring by mutableStateOf(false)
         private set
-    var status by mutableStateOf("Opening secure state")
+    var status by mutableStateOf(app.getString(R.string.loading))
         private set
     var message by mutableStateOf("")
         private set
@@ -69,12 +80,12 @@ class FocusController(
 
     private fun saved() {
         busy = false
-        status = "State verified · schema 2 · generation " + policy?.generation
+        status = app.getString(R.string.verified_state, policy?.generation ?: 0L)
     }
 
     fun fail(error: Exception) {
         failed = true
-        status = "Secure state unavailable · " + error.javaClass.simpleName
+        status = app.getString(R.string.state_failed) + " · " + error.javaClass.simpleName
     }
 
     suspend fun initialize(): PolicySnapshot {
@@ -100,8 +111,8 @@ class FocusController(
         policy = next
         live = next.focus
         busy = true
-        status = "Saving generation " + next.generation
-        lastWrite = SystemClock.elapsedRealtime()
+        status = app.getString(R.string.saving, next.generation)
+        lastWrite = SystemClock.uptimeMillis()
         check(queue.trySend(next).isSuccess)
         if (changed) publish(next)
     }
@@ -109,7 +120,7 @@ class FocusController(
     fun track(url: String?, checkpoint: Boolean = false) {
         val current = policy ?: return
         if (failed) return
-        val ticks = SystemClock.elapsedRealtime()
+        val ticks = SystemClock.uptimeMillis()
         now = time()
         val changed = address != url
         address = url
@@ -127,9 +138,9 @@ class FocusController(
         try {
             val next = transform(requireNotNull(policy))
             commit(next)
-            message = "Updated global settings"
+            message = app.getString(R.string.updated)
         } catch (_: IllegalArgumentException) {
-            message = "Change rejected. Check the rule, verified time and active lock."
+            message = app.getString(R.string.rejected)
         }
     }
 
@@ -148,7 +159,7 @@ class FocusController(
             return
         }
         transferring = true
-        message = "Processing encrypted backup"
+        message = app.getString(R.string.processing)
         scope.launch {
             try {
                 track(address, true)
@@ -173,10 +184,10 @@ class FocusController(
                         val bytes = backup.export(snapshot, password)
                         requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
                     }
-                    message = "Encrypted backup exported"
+                    message = app.getString(R.string.exported)
                 }
             } catch (_: Exception) {
-                message = "Backup failed. Check the file, passphrase and storage access."
+                message = app.getString(R.string.backup_error)
             } finally {
                 password.fill('\u0000')
                 transferring = false

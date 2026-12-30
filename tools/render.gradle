@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MPL-2.0
+// Optional native-graphics checks. No effect on the application runtime classpath.
+beforeProject { p ->
+    if (p.path == ":app") {
+        p.pluginManager.withPlugin("com.android.application") {
+            p.android.testOptions.unitTests.includeAndroidResources = true
+            p.android.sourceSets.test.kotlin.srcDir(p.rootProject.file("tools/render"))
+            p.dependencies.add("testImplementation", "org.robolectric:robolectric:4.16.1")
+        }
+        p.tasks.withType(Test).configureEach {
+            maxHeapSize = "2200m"
+            def jars = System.getenv("RIBAT_ANDROID_JARS")
+            if (jars) {
+                systemProperty "robolectric.offline", "true"
+                systemProperty "robolectric.dependency.dir", jars
+            }
+            systemProperty "robolectric.graphicsMode", "NATIVE"
+            def images = p.layout.buildDirectory.dir("reports/screens").get().asFile
+            outputs.dir(images)
+            systemProperty "ribat.screens", images.absolutePath
+        }
+    }
+}

@@ -8,8 +8,10 @@ enum class RuleKind { ALWAYS_BLOCK, DAILY_QUOTA, SCHEDULE }
 enum class LockMode { UNLOCKED, TIME_LOCKED }
 
 enum class Category(val hosts: List<String>) {
-    VIDEO(listOf("youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com") + FeedHosts.tiktok),
-    SOCIAL(listOf("instagram.com", "facebook.com", "reddit.com", "x.com", "twitter.com") + FeedHosts.tiktok),
+    VIDEO(listOf("youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com", "twitch.tv", "dailymotion.com",
+        "rumble.com", "bilibili.com", "netflix.com", "kick.com") + FeedHosts.tiktok),
+    SOCIAL(listOf("instagram.com", "facebook.com", "reddit.com", "x.com", "twitter.com",
+        "threads.net", "snapchat.com", "pinterest.com", "redd.it", "fb.com", "t.co") + FeedHosts.tiktok),
     SHOPPING(listOf("amazon.com", "ebay.com", "aliexpress.com", "etsy.com"))
 }
 
@@ -64,25 +66,40 @@ data class FocusRule(
     }
 
     fun remaining(usage: Usage?, utc: Long?): Long {
-        val used = if (usage == null || (utc != null && day(utc) > usage.day)) 0 else usage.millis
+        // During a civil-date reversal the earlier bucket has already been retired.
+        // Do not issue a second allowance or debit the newer day until it resumes.
+        val current = utc?.let(::day)
+        if (usage != null && current != null && current < usage.day) return 0
+        val used = if (usage == null || (current != null && current > usage.day)) 0 else usage.millis
         return (minutes * MINUTE - used).coerceAtLeast(0)
     }
 
     internal fun charge(old: Usage?, from: Long, duration: Long): Usage {
         val last = from + duration
-        val day = day(last)
-        // Locate the actual midnight boundary even in zones whose offset changes at midnight.
-        var low = from
-        var high = last
-        if (day(from) < day) {
-            while (high - low > 1) {
-                val mid = low + (high - low) / 2
-                if (day(mid) < day) low = mid else high = mid
+        val day = maxOf(day(last), day(from), old?.day ?: 0L)
+        // Integrate the final civil date separately in each constant-offset interval.
+        // A rollback after midnight may visit a date twice with yesterday in between.
+        var cursor = maxOf(from, last - 3 * DAY)
+        var charged = 0L
+        while (cursor < last) {
+            val offset = timeZone.getOffset(cursor)
+            var stop = minOf(cursor + 15 * MINUTE, last)
+            if (timeZone.getOffset(stop - 1) != offset) {
+                // Only the instant of the offset transition is searched, never the civil date.
+                var lo = cursor
+                var hi = stop - 1
+                while (hi - lo > 1) {
+                    val mid = lo + (hi - lo) / 2
+                    if (timeZone.getOffset(mid) == offset) lo = mid else hi = mid
+                }
+                stop = hi
             }
-            low = high
+            val midnight = day * DAY - offset
+            charged += (minOf(stop, midnight + DAY) - maxOf(cursor, midnight)).coerceAtLeast(0)
+            cursor = stop
         }
-        val used = if (old != null && old.day >= day) old.millis else 0
-        return Usage(maxOf(day, old?.day ?: day), (used + last - low).coerceAtMost(2 * DAY))
+        val used = if (old?.day == day) old.millis else 0
+        return Usage(day, (used + charged).coerceAtMost(2 * DAY))
     }
 
     companion object {
@@ -169,15 +186,16 @@ class FocusState(
 /** One cursor for the entire browser. Every transition settles the previous foreground interval. */
 class UsageLedger {
     private var active: SiteUrl? = null
-    private var elapsed = 0L
+    private var uptime = 0L
     private var startUtc: Long? = null
 
+    /** ticks are monotonic foreground-capable uptime, excluding deep sleep. */
     fun transition(state: FocusState, ticks: Long, utc: Long?, next: SiteUrl?): FocusState {
         val previous = active
         val from = startUtc
-        val duration = ticks - elapsed
+        val duration = ticks - uptime
         val now = state.checkedTime(utc)
-        elapsed = ticks
+        uptime = ticks
         startUtc = now
         active = next
         if (previous == null || from == null || duration <= 0) return state
@@ -186,10 +204,16 @@ class UsageLedger {
             if (rule.kind != RuleKind.DAILY_QUOTA || !rule.matches(previous)) continue
             val old = spent[rule.target]
             // Never grant a fresh day when a formerly trusted sample has become invalid.
-            spent[rule.target] = if (now == null || now < from + duration) {
+            spent[rule.target] = if (now == null || now < from) {
                 Usage(maxOf(rule.day(from), old?.day ?: 0L),
                     ((old?.millis ?: 0L) + duration).coerceAtMost(2 * DAY))
-            } else rule.charge(old, from, duration)
+            } else {
+                // A small UTC adjustment shifts the attribution window, never its uptime budget.
+                // For long suspend gaps, charge only the awake prefix preceding suspension.
+                val drift = now - from - duration
+                val end = if (drift in -2000L..2000L) now else from + duration
+                rule.charge(old, end - duration, duration)
+            }
         }
         return if (spent == state.usage) state else FocusState(state.rules, spent, state.untilUtcMs, state.verifiedFloor)
     }

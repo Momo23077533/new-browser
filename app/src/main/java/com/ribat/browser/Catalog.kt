@@ -13,12 +13,24 @@ import java.util.UUID
 class Profile(val id: String, name: String) {
     var title by mutableStateOf(name)
     val tabs = mutableStateListOf<Tab>()
+    var current by mutableStateOf<Tab?>(null)
+    val pins = mutableStateListOf<String>().also { it.addAll(defaultPins) }
+    companion object {
+        val defaultPins = listOf("https://www.wikipedia.org/", "https://www.openstreetmap.org/",
+            "https://www.gutenberg.org/", "https://www.nasa.gov/")
+    }
     val bookmarks = mutableStateListOf<String>()
     val history = mutableStateListOf<String>()
 }
 
 /** Private, versioned store. Only the retirement journal survives profile deletion. */
-class Catalog(context: Context) {
+class Catalog private constructor(context: Context) {
+    companion object {
+        @Volatile private var shared: Catalog? = null
+        fun get(context: Context): Catalog = shared ?: synchronized(this) {
+            shared ?: Catalog(context.applicationContext).also { shared = it }
+        }
+    }
     private val prefs = context.getSharedPreferences("ribat.profiles", Context.MODE_PRIVATE)
     private val legacy = mapOf("DEFAULT" to "Default", "A" to "Work", "B" to "Personal")
     val profiles = mutableStateListOf<Profile>()
@@ -35,6 +47,10 @@ class Catalog(context: Context) {
                 val title = row.getString("title")
                 require(valid(id) && title.isNotBlank())
                 Profile(id, title).apply {
+                    if (prefs.contains("pins.$id")) {
+                        pins.clear()
+                        pins.addAll(read("pins", id).take(24))
+                    }
                     history.addAll(read("history", id).take(250))
                     bookmarks.addAll(read("bookmarks", id))
                 }
@@ -51,7 +67,7 @@ class Catalog(context: Context) {
             }
             if (saved != null) {
                 val edit = prefs.edit()
-                for (key in prefs.all.keys.filter { it.startsWith("history.") || it.startsWith("bookmarks.") }) {
+                for (key in prefs.all.keys.filter { it.startsWith("pins.") || it.startsWith("history.") || it.startsWith("bookmarks.") }) {
                     val id = key.substringAfter('.')
                     if (valid(id)) pending.add(id)
                     edit.remove(key)
@@ -82,7 +98,7 @@ class Catalog(context: Context) {
         val edit = prefs.edit().putString("profiles.v1", rows.toString())
             .putStringSet("retired", retired.toSet()).putStringSet("pending", pending.toSet())
         legacy.keys.forEach { edit.remove(it) }
-        if (removed != null) edit.remove("history.$removed").remove("bookmarks.$removed")
+        if (removed != null) edit.remove("pins.$removed").remove("history.$removed").remove("bookmarks.$removed")
         check(edit.commit())
     }
 
@@ -104,6 +120,8 @@ class Catalog(context: Context) {
         while (retired.size > 512) retired.remove(retired.first())
         pending.add(profile.id)
         profile.history.clear()
+        profile.current = null
+        profile.pins.clear()
         profile.bookmarks.clear()
         if (replace) profiles.add(position, Profile(fresh(), profile.title))
         persist(profile.id)
@@ -120,6 +138,11 @@ class Catalog(context: Context) {
         profile.history.add(0, url)
         if (profile.history.size > 250) profile.history.removeAt(250)
         check(prefs.edit().putString("history.${profile.id}", JSONArray(profile.history).toString()).commit())
+    }
+
+    fun pin(profile: Profile, url: String) {
+        if (!profile.pins.remove(url) && profile.pins.size < 24) profile.pins.add(url)
+        check(prefs.edit().putString("pins.${profile.id}", JSONArray(profile.pins).toString()).commit())
     }
 
     fun bookmark(profile: Profile, url: String) {

@@ -2,6 +2,8 @@
 package com.ribat.browser
 
 import android.app.Application
+import android.graphics.Bitmap
+import org.mozilla.geckoview.WebRequestError
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -39,11 +41,26 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import java.net.URL
 import java.time.Instant
 
-class Tab(val profile: Profile) {
+class Tab(val profile: Profile, val privateMode: Boolean) {
+    var group by mutableStateOf("")
+    var preview by mutableStateOf<Bitmap?>(null)
+    var title by mutableStateOf("")
+    var desktop by mutableStateOf(false)
+    var secure by mutableStateOf(false)
+    var home by mutableStateOf(true)
+    var loading by mutableStateOf(false)
+    var progress by mutableStateOf(0)
+    var hidden by mutableStateOf(false)
+    var scrollY = 0
+    var scrollAnchor = 0
+    var retryUrl by mutableStateOf<String?>(null)
+    var offline by mutableStateOf(false)
+    var replaced = false
+    val canBack get() = blocked != null || retryUrl != null || back
     val contextId = profile.id
     var pendingLocation: String? = null
     var blocked by mutableStateOf<Reason?>(null)
-    val session = GeckoSession(GeckoSessionSettings.Builder().contextId(contextId).build())
+    val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).contextId(contextId).build())
     var address by mutableStateOf("")
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
@@ -58,7 +75,7 @@ class Tab(val profile: Profile) {
 
 class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val catalog = Catalog(app)
+    private val catalog = Catalog.get(app)
     val profiles get() = catalog.profiles
     private val clock = ConsensusClock(DeviceClock(app), HttpDates(), listOf(
         URL("https://www.google.com/generate_204"),
@@ -67,6 +84,14 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     ))
     private val verified = VerifiedTime(clock)
     private var resumed = false
+    private var covered = false
+
+    fun covered(value: Boolean) {
+        if (covered == value) return
+        covered = value
+        track(true)
+    }
+
     private var interactive = app.getSystemService(PowerManager::class.java).isInteractive
     private val onStartup = catalog.pending.toSet()
     private var startupPass = false
@@ -78,9 +103,18 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     val ready get() = shield.ready && !focus.failed
     var cleanup by mutableStateOf("")
         private set
-    val active get() = tabs.lastOrNull()
+    val active get() = selected.current ?: tabs.lastOrNull()
+    private val previews = ArrayDeque<Tab>()
+
+    fun preview(tab: Tab, bitmap: Bitmap) {
+        if (tab.privateMode || tab !in tab.profile.tabs || tab.home || tab.blocked != null || tab.retryUrl != null) return
+        previews.remove(tab)
+        previews.addLast(tab)
+        tab.preview = bitmap
+        while (previews.size > 12) previews.removeFirst().preview = null
+    }
     val shield = Shield(runtime) { text -> active?.log(text) }
-    val focus = FocusController(app, scope, verified::now) { next ->
+    val focus = FocusController.acquire(app, scope, verified::now) { next ->
         shield.restrict(next.focus, verified.now())
         shield.advance(next)
     }
@@ -88,7 +122,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     val busy get() = focus.busy
     var syncing by mutableStateOf(false)
         private set
-    var sampleStatus by mutableStateOf("Not sampled")
+    var sampleStatus by mutableStateOf(app.getString(R.string.no_quorum))
         private set
 
     init {
@@ -142,11 +176,11 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     }
 
     private fun track(checkpoint: Boolean = false) {
-        val url = active?.takeIf { resumed && interactive && ready && it.blocked == null }?.address
+        val url = active?.takeIf { resumed && !covered && interactive && ready && it.blocked == null && it.retryUrl == null }?.address
         focus.track(url?.takeIf { it.isNotEmpty() }, checkpoint)
     }
 
-    fun clockDisplay() = verified.now()?.let { Instant.ofEpochMilli(it).toString() } ?: "Unverified"
+    fun clockDisplay() = verified.now()?.let { Instant.ofEpochMilli(it).toString() } ?: app.getString(R.string.no_quorum)
 
     fun refreshTime() {
         if (syncing) return
@@ -156,10 +190,10 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
                 val old = verified.anchor
                 val fresh = withContext(Dispatchers.IO) { clock.synchronize(old) }
                 val accepted = fresh != null && verified.accept(fresh, focus.live.verifiedFloor)
-                sampleStatus = if (accepted) "Consensus" else "No quorum"
+                sampleStatus = if (accepted) app.getString(R.string.verified) else app.getString(R.string.no_quorum)
                 if (accepted) track(true)
             } catch (_: Exception) {
-                sampleStatus = "Sample failed"
+                sampleStatus = app.getString(R.string.no_quorum)
             } finally {
                 syncing = false
             }
@@ -196,20 +230,50 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         if (create) switch(catalog.create(title)) else catalog.rename(selected, title)
     }
 
-    fun newTab() {
-        if (!ready) return
-        val tab = create(selected)
+    fun newTab(privateMode: Boolean = active?.privateMode ?: false) {
+        if (!ready || (privateMode && !shield.privateReady)) return
+        val tab = create(selected, privateMode)
         tabs.add(tab)
+        selected.current = tab
         tab.session.open(runtime)
         tab.session.loadUri("about:blank")
         track(true)
     }
 
     fun selectTab(tab: Tab) {
-        if (ready && tabs.remove(tab)) {
-            tabs.add(tab)
+        if (ready && tab in tabs) {
+            selected.current = tab
+            tab.hidden = false
             track(true)
         }
+    }
+
+    fun adjacent(step: Int) {
+        val tab = active ?: return
+        val visible = tabs.filter { it.privateMode == tab.privateMode }
+        visible.getOrNull(visible.indexOf(tab) + step)?.let(::selectTab)
+    }
+
+    fun toggleDesktop() {
+        val tab = active ?: return
+        if (!ready || tab.home) return
+        tab.desktop = !tab.desktop
+        tab.session.settings.userAgentMode = if (tab.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        tab.session.settings.viewportMode = if (tab.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        reload()
+    }
+
+    fun pin(input: String, remove: Boolean): Boolean {
+        val tab = active ?: return false
+        if (input.isBlank() || tab.privateMode || !ready) return false
+        val url = AddressBar.resolve(input)
+        if (remove != (url in selected.pins)) return false
+        if (url !in selected.pins && (selected.pins.size >= 24 || WebUrls.parse(url) == null ||
+                decision(tab, url) is Decision.Block)) return false
+        catalog.pin(selected, url)
+        return true
     }
 
     private fun decision(tab: Tab, url: String, document: Boolean = true): Decision {
@@ -231,6 +295,10 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
             return
         }
         tab.blocked = null
+        tab.replaced = false
+        tab.retryUrl = null
+        tab.home = false
+        tab.hidden = false
         tab.session.loadUri(if (result is Decision.Redirect) result.target else url)
     }
 
@@ -241,7 +309,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     }
 
     private fun verifyLocation(tab: Tab, url: String, record: Boolean = true) {
-        if (tab !in tab.profile.tabs) return
+        if (tab !in tab.profile.tabs || url.startsWith("about:neterror") || url.startsWith("about:certerror")) return
         if (!ready) {
             tab.pendingLocation = url
             return
@@ -250,23 +318,60 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         when (val result = decision(tab, url)) {
             is Decision.Block -> {
                 tab.session.stop()
-                tab.blocked = null
+                tab.replaced = true
+                tab.blocked = result.reason
+                tab.preview = null
                 tab.address = ""
                 replaceLocation(tab, shield.blockedPage(result.reason))
             }
             is Decision.Redirect -> replaceLocation(tab, result.target)
             Decision.Allow -> {
+                if (shield.internal(url) && url.contains("blocked.html#")) {
+                    tab.replaced = true
+                    tab.blocked = Reason.entries.find { it.name == url.substringAfter('#') } ?: Reason.SITE
+                }
+                tab.home = url == "about:blank"
                 tab.address = if (shield.internal(url)) "" else url
-                if (record && tab.address.isNotEmpty()) catalog.visit(tab.profile, url)
+                if (record && !tab.privateMode && tab.address.isNotEmpty()) catalog.visit(tab.profile, url)
             }
         }
         if (tab === active) track()
     }
 
-    private fun create(profile: Profile): Tab {
-        val tab = Tab(profile)
+    private fun create(profile: Profile, privateMode: Boolean): Tab {
+        val tab = Tab(profile, privateMode)
         shield.attach(tab)
+        tab.session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                val dy = scrollY - tab.scrollAnchor
+                if (scrollY <= 10 || dy < -6) tab.hidden = false
+                else if (scrollY > 90 && dy > 6) tab.hidden = true
+                if (kotlin.math.abs(dy) > 6) tab.scrollAnchor = scrollY
+                tab.scrollY = scrollY
+            }
+        }
+        tab.session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                tab.loading = true
+                tab.progress = 4
+                tab.hidden = false
+                tab.secure = false
+                tab.title = ""
+                tab.scrollY = 0
+                tab.scrollAnchor = 0
+                tab.preview = null
+            }
+            override fun onPageStop(session: GeckoSession, success: Boolean) { tab.loading = false }
+            override fun onProgressChange(session: GeckoSession, progress: Int) { tab.progress = progress }
+            override fun onSecurityChange(session: GeckoSession,
+                securityInfo: GeckoSession.ProgressDelegate.SecurityInformation) {
+                tab.secure = securityInfo.isSecure && !securityInfo.isException
+            }
+        }
         tab.session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                tab.title = title.orEmpty().take(256)
+            }
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 // There is no external download handler. Never forward streams or intents.
                 tab.blocked = Reason.EXTERNAL
@@ -275,6 +380,17 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
             }
         }
         tab.session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+                if (uri != null && WebUrls.parse(uri) != null && tab.blocked == null) {
+                    tab.retryUrl = uri
+                    tab.offline = error.code == WebRequestError.ERROR_OFFLINE
+                    tab.loading = false
+                    tab.hidden = false
+                    track(true)
+                }
+                return null
+            }
+
             override fun onLoadRequest(
                 session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest,
             ): GeckoResult<AllowOrDeny> {
@@ -285,7 +401,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
                         track(true)
                     }
                     is Decision.Redirect -> if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        openRedirect(profile, result.target)
+                        openRedirect(tab, result.target)
                     } else load(tab, result.target)
                 }
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
@@ -313,11 +429,13 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
                 val target = result.popupTarget(uri) ?: return null
                 if (result is Decision.Redirect) {
                     // The opener would otherwise load the original URI into the returned session.
-                    openRedirect(profile, target)
+                    openRedirect(tab, target)
                     return null
                 }
-                val child = create(profile)
+                val child = create(profile, tab.privateMode)
+                child.group = tab.group
                 profile.tabs.add(child)
+                profile.current = child
                 track(true)
                 return GeckoResult.fromValue(child.session)
             }
@@ -328,9 +446,12 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         return tab
     }
 
-    private fun openRedirect(profile: Profile, target: String) {
-        val child = create(profile)
+    private fun openRedirect(parent: Tab, target: String) {
+        val profile = parent.profile
+        val child = create(profile, parent.privateMode)
+        child.group = parent.group
         profile.tabs.add(child)
+        profile.current = child
         child.session.open(runtime)
         load(child, target)
         track(true)
@@ -338,6 +459,10 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
 
     private fun close(tab: Tab) {
         shield.detach(tab)
+        previews.remove(tab)
+        tab.preview = null
+        tab.session.scrollDelegate = null
+        tab.session.progressDelegate = null
         tab.session.navigationDelegate = null
         tab.session.contentDelegate = null
         tab.session.close()
@@ -346,7 +471,8 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     fun closeTab(tab: Tab) {
         if (!ready || !tabs.remove(tab)) return
         close(tab)
-        if (tabs.isEmpty()) newTab()
+        if (selected.current === tab) selected.current = tabs.lastOrNull { it.privateMode == tab.privateMode } ?: tabs.lastOrNull()
+        if (tabs.isEmpty()) newTab(false)
         track(true)
     }
 
@@ -357,12 +483,13 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
             if (confirmation) catalog.cleared(id)
             if (catalog.pending.isEmpty()) cleanup = ""
         } catch (_: RuntimeException) {
-            cleanup = "Site data cleanup pending. Ribat will retry at next startup."
+            cleanup = app.getString(R.string.cleanup_error)
         }
     }
 
     fun removeProfile(delete: Boolean) {
         if (!ready || (delete && profiles.size == 1)) return
+        focus.track(null, checkpoint = true)
         val old = selected
         val index = profiles.indexOf(old)
         tabs.toList().forEach(::close)
@@ -383,13 +510,22 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     }
 
     fun bookmark(url: String) {
-        if (ready && url.isNotEmpty()) catalog.bookmark(selected, url)
+        if (ready && active?.privateMode == false && url.isNotEmpty()) catalog.bookmark(selected, url)
     }
 
     fun back() {
         val tab = active ?: return
         if (!ready) return
-        if (tab.blocked != null) tab.blocked = null else if (tab.back) tab.session.goBack()
+        when {
+            tab.blocked != null && !tab.replaced -> tab.blocked = null
+            tab.retryUrl != null || tab.replaced -> {
+                tab.blocked = null
+                tab.replaced = false
+                tab.retryUrl = null
+                if (tab.back) tab.session.goBack() else load(tab, "about:blank")
+            }
+            tab.back -> tab.session.goBack()
+        }
         track()
     }
 
@@ -398,7 +534,10 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     }
 
     fun reload() {
-        if (ready) active?.takeIf { it.blocked == null }?.session?.reload()
+        val tab = active ?: return
+        if (!ready || tab.blocked != null) return
+        val retry = tab.retryUrl
+        if (retry == null) tab.session.reload() else load(tab, retry)
     }
 
     fun lifecycle(label: String) {

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MPL-2.0
+package com.ribat.browser
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import kotlinx.coroutines.delay
+
+@Composable
+private fun Options(labels: List<Int>, selected: Int, select: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().frame(24, control).padding(3.dp)) {
+        labels.forEachIndexed { index, label ->
+            val active = selected == index
+            Box(Modifier.weight(1f).tap { select(index) }.background(if (active) card else Color.Transparent, CircleShape),
+                contentAlignment = Alignment.Center) { Caption(tr(label), if (active) ink else muted) }
+        }
+    }
+}
+
+@Composable
+fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text(tr(R.string.appearance), style = titleStyle)
+        Caption(tr(R.string.theme))
+        Options(ThemeMode.entries.map { it.label }, prefs.theme.ordinal) { prefs.update(mode = ThemeMode.entries[it]) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr(R.string.accent), Modifier.weight(1f))
+            accents(Dark.current).forEachIndexed { i, tint ->
+                Box(Modifier.size(48.dp).tap(label = tr(listOf(R.string.vermilion, R.string.apricot, R.string.cobalt)[i])) {
+                    prefs.update(color = i)
+                }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(34.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
+                        if (i == prefs.accent) IconMark(Glyph.Check, solidInk, 19.dp)
+                    }
+                }
+            }
+        }
+        Caption(tr(R.string.position))
+        Options(listOf(R.string.bottom, R.string.top), if (prefs.top) 1 else 0) { prefs.update(above = it == 1) }
+        Caption(tr(R.string.style_mode))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOf(false, true).forEach { bold ->
+                val active = bold == prefs.bold
+                Column(Modifier.weight(1f).tap { prefs.update(outlined = bold) }
+                    .border(if (active) 2.dp else 1.dp, if (active) accent else line, RoundedCornerShape(18.dp))
+                    .padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CompositionLocalProvider(Neo provides bold) {
+                        Column(Modifier.fillMaxWidth().frame(12).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Brand(21.dp)
+                                Spacer(Modifier.weight(1f))
+                                IconMark(Glyph.More, muted, 18.dp)
+                            }
+                            Box(Modifier.fillMaxWidth().height(22.dp).frame(24, control))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                repeat(3) { Box(Modifier.weight(1f).height(22.dp).frame(6, control)) }
+                            }
+                        }
+                    }
+                    Caption(tr(if (bold) R.string.neo else R.string.refined), if (active) accent else ink)
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().frame()) {
+            Entry(Glyph.Shield, tr(R.string.shield_focus)) { show(Panel.SHIELD) }
+            HorizontalDivider()
+            Entry(Glyph.Lab, tr(R.string.diagnostics)) { show(Panel.LAB) }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+fun Protection(browser: Browser, show: (Panel) -> Unit) {
+    val state = browser.focus.live
+    val flags = browser.feeds
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        Column(Modifier.fillMaxWidth().frame().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconMark(Glyph.Shield, accent, 32.dp)
+            Text(tr(R.string.protected_count, 705), style = titleStyle)
+            Text(tr(R.string.shield_hint), color = muted, style = MaterialTheme.typography.bodyMedium)
+        }
+        Column(Modifier.fillMaxWidth().frame()) {
+            Entry(Glyph.Focus, tr(R.string.focus), tr(R.string.rule_count, state.rules.size) + " · " +
+                tr(if (state.locked) R.string.locked else R.string.unlocked)) { show(Panel.FOCUS) }
+        }
+        Caption(tr(R.string.short_feeds))
+        Column(Modifier.fillMaxWidth().frame()) {
+            @Composable fun option(id: Int, checked: Boolean, update: (Boolean) -> Unit) {
+                val enabled = browser.ready && !browser.busy && !(checked && state.locked)
+                Row(Modifier.fillMaxWidth().tap(enabled) { update(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr(id), Modifier.weight(1f))
+                    Switch(checked, null, enabled = enabled)
+                }
+            }
+            option(R.string.shorts, flags.shorts) { browser.updatePolicy(flags.copy(shorts = it)) }
+            HorizontalDivider()
+            option(R.string.reels, flags.reels) { browser.updatePolicy(flags.copy(reels = it)) }
+            HorizontalDivider()
+            option(R.string.tiktok, flags.tiktok) { browser.updatePolicy(flags.copy(tiktok = it)) }
+        }
+        if (state.locked) Text(tr(R.string.lock_hint), color = muted)
+        Entry(Glyph.Lab, tr(R.string.diagnostics)) { show(Panel.LAB) }
+    }
+}
+
+@Composable
+fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
+    val tab = browser.active ?: return
+    val shield = browser.shield
+    var clock by remember { mutableStateOf(browser.clockDisplay()) }
+    LaunchedEffect(browser) {
+        while (true) {
+            clock = browser.clockDisplay()
+            delay(1000)
+        }
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().frame().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Caption(tr(R.string.context))
+                Text(tab.contextId, style = numberStyle)
+                Text(tr(R.string.revision) + " · " + shield.revision, color = accent)
+                Text(tr(R.string.background) + " " + shield.backgroundAck + "  /  " + tr(R.string.document) + " " + tab.ack)
+                Text(browser.persistence, style = labelStyle)
+                Text(clock + " · " + browser.sampleStatus, style = labelStyle)
+                if (browser.cleanup.isNotEmpty()) Text(browser.cleanup)
+            }
+            Choices {
+                TextButton(onClick = browser::refreshTime, enabled = !browser.syncing) { Text(tr(R.string.sync)) }
+                TextButton(onClick = { browser.updatePolicy() }, enabled = !browser.busy) { Text(tr(R.string.next_revision)) }
+            }
+            Text(tr(R.string.probe_note), color = muted, style = labelStyle)
+            Entry(Glyph.Lab, tr(R.string.probe), end = { Switch(shield.diagnostics, null) }) {
+                shield.configure(!shield.diagnostics, false)
+            }
+            Entry(Glyph.Settings, tr(R.string.headers), enabled = shield.diagnostics, end = {
+                Switch(shield.experiment, null, enabled = shield.diagnostics)
+            }) { shield.configure(true, !shield.experiment) }
+            Choices {
+                TextButton(onClick = fixture) { Text(tr(R.string.fixture)) }
+                TextButton(onClick = { open("https://m.youtube.com/") }) { Text(tr(R.string.mobile_video)) }
+                TextButton(onClick = { open("https://youtube.com/") }) { Text(tr(R.string.video)) }
+            }
+            HorizontalDivider()
+        }
+        if (tab.events.isEmpty()) item { Caption(tr(R.string.empty_lab)) }
+        items(tab.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}

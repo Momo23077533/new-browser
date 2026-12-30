@@ -1,30 +1,49 @@
 // SPDX-License-Identifier: MPL-2.0
 package com.ribat.browser
 
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.viewinterop.AndroidView
-import com.ribat.core.Reason
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
 class MainActivity : ComponentActivity() {
@@ -33,7 +52,29 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { Surface { BrowserScreen(browser) } } }
+        val prefs = Appearance(applicationContext)
+        setContent {
+            val dark = prefs.theme == ThemeMode.DARK || (prefs.theme == ThemeMode.SYSTEM && isSystemInDarkTheme())
+            val privateMode = browser.active?.privateMode == true
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+                if (privateMode) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            RibatTheme(dark, prefs.accent, prefs.bold) {
+                Surface(Modifier.fillMaxSize(), color = paper) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) { BrowserScreen(browser, prefs) }
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        browser.lifecycle("Foreground")
     }
 
     override fun onResume() {
@@ -46,244 +87,241 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    override fun onStart() {
-        super.onStart()
-        browser.lifecycle("Foreground")
-    }
-
     override fun onStop() {
+        browser.foreground(false)
         browser.lifecycle("Background")
         super.onStop()
     }
 }
 
 @Composable
-private fun Strip(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), content = content)
-}
-
-private enum class Panel(val label: String) {
-    TABS("Tabs"), PROFILES("Profiles"), BOOKMARKS("Bookmarks"), HISTORY("History"),
-    FOCUS("Focus"), SHIELD("Shield"), DIAGNOSTICS("Diagnostics")
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BrowserScreen(browser: Browser) {
-    var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
+private fun BrowserScreen(browser: Browser, prefs: Appearance) {
+    var panel by remember { mutableStateOf<Panel?>(null) }
     val tab = browser.active
-    val shield = browser.shield
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 6.dp)) {
-        if (tab == null || !browser.ready) {
-            Text("${stringResource(R.string.app_name)} · ${browser.persistence} · ${shield.status}")
-            return@Column
+    if (tab == null || !browser.ready) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Brand(60.dp)
+            Text(tr(R.string.loading), style = titleStyle)
+            Caption(if (browser.focus.failed) browser.persistence else browser.shield.status)
         }
-        var address by remember(tab, tab.address, tab.blocked) { mutableStateOf(tab.address) }
-        val focus = LocalFocusManager.current
-        fun open() {
-            browser.navigate(address)
-            focus.clearFocus()
+        return
+    }
+    val profile = tab.profile
+    val count = browser.tabs.count { it.privateMode == tab.privateMode }
+    var editing by remember(tab) { mutableStateOf(false) }
+    var finding by remember(tab) { mutableStateOf(false) }
+    var engine by remember { mutableStateOf<GeckoView?>(null) }
+    val manager = LocalFocusManager.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    fun show(page: Panel?) {
+        manager.clearFocus()
+        editing = false
+        finding = false
+        panel = page
+        tab.hidden = false
+    }
+    fun navigate(url: String) {
+        show(null)
+        browser.navigate(url)
+    }
+    val gestures = Modifier.pointerInput(tab, rtl) {
+        var x = 0f
+        var y = 0f
+        detectDragGestures(onDragStart = { x = 0f; y = 0f }, onDragEnd = {
+            when (gesture(x / density, y / density, rtl, true)) {
+                Swipe.NEXT -> browser.adjacent(1)
+                Swipe.PREVIOUS -> browser.adjacent(-1)
+                Swipe.SWITCHER -> show(Panel.TABS)
+                else -> Unit
+            }
+        }) { change, delta ->
+            change.consume()
+            x += delta.x
+            y += delta.y
         }
-        BackHandler(tab.blocked != null || tab.back || browser.tabs.size > 1) {
-            if (tab.blocked != null || tab.back) browser.back() else browser.closeTab(tab)
+    }
+    val home = tab.home && tab.blocked == null && tab.retryUrl == null
+    val overlay = panel != null && panel != Panel.MENU && panel != Panel.SITE
+    DisposableEffect(overlay) {
+        browser.covered(overlay)
+        onDispose { if (overlay) browser.covered(false) }
+    }
+    BackHandler(panel != null || finding || editing || tab.canBack || browser.tabs.size > 1) {
+        when {
+            panel != null || editing || finding -> show(null)
+            tab.canBack -> browser.back()
+            else -> browser.closeTab(tab)
         }
-        Row(Modifier.fillMaxWidth()) {
-            OutlinedTextField(address, { address = it },
-                modifier = Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("Ribat · Search or address") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { open() }))
-            TextButton(onClick = { open() }) { Text("Go") }
-        }
-        Strip {
-            TextButton(onClick = browser::back, enabled = tab.blocked != null || tab.back) { Text("Back") }
-            TextButton(onClick = browser::forward, enabled = tab.forward && tab.blocked == null) { Text("Forward") }
-            TextButton(onClick = browser::reload, enabled = tab.blocked == null) { Text("Reload") }
-            FilterChip(true, { panel = Panel.PROFILES }, { Text(tab.profile.title) })
-        }
-        Strip {
-            TextButton(onClick = browser::newTab) { Text("+ New Tab") }
-            Panel.entries.filter { it != Panel.PROFILES }.forEach { item ->
-                TextButton(onClick = { panel = item }) {
-                    Text(if (item == Panel.TABS) "Tabs (${browser.tabs.size})" else item.label)
+    }
+
+    LaunchedEffect(tab, engine, tab.loading, tab.address, panel) {
+        val view = engine ?: return@LaunchedEffect
+        if (tab.privateMode || tab.address.isBlank() || tab.loading || tab.blocked != null) return@LaunchedEffect
+        if (panel != Panel.TABS) delay(900)
+        val address = tab.address
+        if (view.session !== tab.session || !view.isAttachedToWindow || view.width == 0) return@LaunchedEffect
+        runCatching {
+            view.capturePixels().accept({ bitmap ->
+                if (bitmap != null && tab.address == address && view.session === tab.session && !tab.privateMode) {
+                    val height = (bitmap.height * 360 / bitmap.width).coerceIn(1, 900)
+                    browser.preview(tab, Bitmap.createScaledBitmap(bitmap, 360, height, true))
                 }
+            }, { })
+        }
+    }
+
+    @Composable fun tools() {
+        val visible = !home || editing
+        AnimatedVisibility(visible && (editing || finding || !tab.hidden || tab.canBack && tab.blocked != null),
+            enter = expandVertically(tween(190)), exit = shrinkVertically(tween(175))) {
+            when {
+                editing -> AddressEditor(tab.retryUrl ?: tab.address, { show(null) }, ::navigate)
+                finding -> FindBar(tab) { show(null) }
+                else -> Chrome(tab.retryUrl ?: tab.address, tab.privateMode, tab.secure && tab.retryUrl == null,
+                    tab.loading, tab.blocked != null, count, gestures, { editing = true }, ::show,
+                    { tab.session.stop() }, browser::reload)
             }
         }
-        if (browser.cleanup.isNotEmpty()) Text(browser.cleanup)
-        val reason = tab.blocked
-        if (reason != null) {
-            Blocked(reason, browser::back)
-        } else {
-            AndroidView(
-                factory = { GeckoView(it) },
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                onRelease = { it.releaseSession() },
-                update = { view ->
-                    if (view.session !== tab.session) {
-                        view.releaseSession()
-                        view.setSession(tab.session)
-                    }
-                }
-            )
-        }
-        panel?.let { page ->
-            val dismiss = { panel = null }
-            ModalBottomSheet(onDismissRequest = dismiss) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding()) {
-                    Text(page.label + " · " + tab.profile.title, style = MaterialTheme.typography.titleMedium)
-                    when (page) {
-                        Panel.PROFILES -> Profiles(browser, dismiss)
-                        Panel.TABS -> {
-                            TextButton(onClick = { browser.newTab(); dismiss() }) { Text("+ New Tab") }
-                            LazyColumn {
-                                items(browser.tabs.reversed()) { item ->
-                                    Row {
-                                        TextButton(onClick = { browser.selectTab(item); dismiss() },
-                                            modifier = Modifier.weight(1f)) {
-                                            Text(item.address.ifEmpty { "Ribat" }, maxLines = 2)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (tab.loading && tab.blocked == null && !home) LinearProgressIndicator(
+            progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+            color = accent, trackColor = control)
+        if (prefs.top) tools()
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                tab.blocked != null -> EmptyPage(Glyph.Shield, tr(R.string.blocked),
+                    tr(requireNotNull(tab.blocked).copyId()), tr(R.string.go_back), browser::back)
+                tab.retryUrl != null -> EmptyPage(Glyph.Error, tr(if (tab.offline) R.string.offline else R.string.error_title),
+                    tr(R.string.error_hint), tr(R.string.retry)) { tab.retryUrl?.let(::navigate) }
+                home -> StartPage(profile, tab.privateMode, count, browser.focus.live.rules.size + 705,
+                    browser.focus.live.locked,
+                    recentPages(browser.tabs.filterNot { it.privateMode }.map { it.address }.reversed(),
+                        profile.history, tab.privateMode), ::show, { editing = true }, { url ->
+                        val existing = browser.tabs.firstOrNull { !it.privateMode && it.address == url }
+                        if (existing != null) browser.selectTab(existing) else navigate(url)
+                    }, browser::pin, { browser.newTab() }, {
+                        val other = browser.tabs.lastOrNull { it.privateMode != tab.privateMode }
+                        if (other != null) browser.selectTab(other) else if (!tab.privateMode && !browser.shield.privateReady)
+                            show(Panel.TABS) else browser.newTab(!tab.privateMode)
+                    }, gestures)
+                else -> {
+                    AndroidView(factory = { GeckoView(it).also { view -> engine = view } },
+                        modifier = Modifier.fillMaxSize().pointerInput(tab, rtl) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                                val origin = down.position
+                                val edge = minOf(origin.x, size.width - origin.x) < 24.dp.toPx()
+                                val top = tab.scrollY <= 0
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val p = event.changes.singleOrNull() ?: break
+                                    if (!p.pressed) {
+                                        val d = (p.position - origin) / density
+                                        when (gesture(d.x, d.y, rtl, false, edge, top && tab.scrollY <= 0)) {
+                                            Swipe.BACK -> browser.back()
+                                            Swipe.FORWARD -> browser.forward()
+                                            Swipe.REFRESH -> if (!tab.loading && tab.address.startsWith("https://") &&
+                                                tab.session === browser.active?.session) browser.reload()
+                                            else -> Unit
                                         }
-                                        TextButton(onClick = { browser.closeTab(item) }) { Text("Close") }
+                                        break
                                     }
                                 }
                             }
-                        }
-                        Panel.FOCUS -> FocusSettings(browser.focus)
-                        Panel.SHIELD -> ShieldSettings(browser)
-                        Panel.DIAGNOSTICS -> Diagnostics(browser, tab)
-                        else -> Library(browser, tab, page == Panel.BOOKMARKS, dismiss)
-                    }
+                        },
+                        onRelease = { it.releaseSession(); if (engine === it) engine = null },
+                        update = { view ->
+                            if (view.session !== tab.session) {
+                                view.releaseSession()
+                                view.setSession(tab.session)
+                            }
+                        })
                 }
             }
         }
+        if (!prefs.top) tools()
+    }
+    if (overlay) {
+        val page = requireNotNull(panel)
+        // Consume hit tests on panel whitespace so underlying content never receives taps.
+        Box(Modifier.fillMaxSize().pointerInput(page) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Final)
+            }
+        }) { PanelScreen(page, browser, prefs, ::show, ::navigate) }
+    } else if (panel != null) {
+        MenuSheet(browser, tab, panel == Panel.SITE, ::show) { show(null); finding = true }
     }
 }
 
 @Composable
-private fun Blocked(reason: Reason, back: () -> Unit) {
-    Text("Ribat Shield blocked this page", style = MaterialTheme.typography.titleLarge)
-    Text(when (reason) {
-        Reason.SITE -> "This address is on the built-in blocklist."
-        Reason.TERMS -> "The search or address contains a restricted term."
-        Reason.UNSAFE -> "Strict search cannot be disabled."
-        Reason.SHORTS -> "Shorts are blocked in all profiles."
-        Reason.REELS -> "Reels are blocked in all profiles."
-        Reason.TIKTOK -> "This video feed is blocked in all profiles."
-        Reason.SCHEME -> "Opening an external app is disabled."
-        Reason.INVALID -> "Ribat could not verify this address."
-        Reason.FOCUS -> "A global Focus rule blocks this site."
-        Reason.QUOTA -> "Today's shared time allowance has been used."
-        Reason.SCHEDULE -> "This site is blocked during the scheduled window."
-        Reason.CLOCK -> "Verified time is required. Sync time in Diagnostics."
-        Reason.EXTERNAL -> "External responses cannot be opened in another app."
-        Reason.WAITING -> "Waiting for the current Shield revision."
-    })
-    Button(onClick = back) { Text("Go back") }
-}
-
-@Composable
-private fun Profiles(browser: Browser, dismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var deleting by remember { mutableStateOf<Boolean?>(null) }
-    val valid = name.isNotBlank() && browser.profiles.none { it.title.equals(name.trim(), true) }
-    LazyColumn {
-        item {
-            OutlinedTextField(name, { name = it.take(40) }, label = { Text("Profile name") }, singleLine = true)
-            Strip {
-                TextButton(onClick = { browser.nameProfile(name, true); dismiss() }, enabled = valid) { Text("Create") }
-                TextButton(onClick = { browser.nameProfile(name, false); dismiss() }, enabled = valid) { Text("Rename current") }
+internal fun Chrome(address: String, privateMode: Boolean, secure: Boolean, loading: Boolean,
+                    blocked: Boolean, count: Int, gestures: Modifier, edit: () -> Unit, show: (Panel) -> Unit,
+                    stop: () -> Unit, reload: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(paper).padding(horizontal = 7.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).then(gestures).clip(RoundedCornerShape(24.dp))
+            .background(if (privateMode) Color(0xFF243043) else control),
+            verticalAlignment = Alignment.CenterVertically) {
+            val tint = if (privateMode) Color.White else ink
+            Action(if (privateMode) Glyph.Private else if (secure) Glyph.Shield else Glyph.Globe,
+                R.string.site_info, if (secure && !privateMode) accent else tint) { show(Panel.SITE) }
+            Box(Modifier.weight(1f).tap(action = edit), contentAlignment = Alignment.CenterStart) {
+                Text(domain(address).ifBlank { tr(R.string.app_name) }, color = tint,
+                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.ContentOrLtr),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Strip {
-                TextButton(onClick = { deleting = false }) { Text("Clear current") }
-                TextButton(onClick = { deleting = true }, enabled = browser.profiles.size > 1) { Text("Delete current") }
-            }
+            if (loading) Action(Glyph.Close, R.string.stop, tint, onClick = stop)
+            else Action(Glyph.Refresh, R.string.reload, tint, !blocked, reload)
         }
-        items(browser.profiles) { profile ->
-            FilterChip(profile == browser.selected, { browser.switch(profile); dismiss() },
-                { Text("${profile.title} · ${profile.tabs.size} tabs") })
-        }
-    }
-    deleting?.let { delete ->
-        val action = if (delete) "Delete" else "Clear"
-        AlertDialog(onDismissRequest = { deleting = null },
-            title = { Text("$action ${browser.selected.title}?") },
-            text = { Text("This removes the profile’s tabs, sign-ins, site data, bookmarks and history.") },
-            confirmButton = { TextButton(onClick = { browser.removeProfile(delete); dismiss() }) { Text(action) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
+        TabButton(count) { show(Panel.TABS) }
+        Action(Glyph.More, R.string.more) { show(Panel.MENU) }
     }
 }
 
 @Composable
-private fun Library(browser: Browser, tab: Tab, bookmarks: Boolean, dismiss: () -> Unit) {
-    val entries = if (bookmarks) tab.profile.bookmarks else tab.profile.history
-    if (bookmarks && tab.address.isNotEmpty() && tab.address !in entries) {
-        TextButton(onClick = { browser.bookmark(tab.address) }) { Text("Bookmark current page") }
-    }
-    if (entries.isEmpty()) Text("No saved pages yet.")
-    LazyColumn {
-        items(entries) { url ->
-            Row {
-                TextButton(onClick = { browser.navigate(url); dismiss() }, modifier = Modifier.weight(1f)) {
-                    Text(url, maxLines = 2)
-                }
-                if (bookmarks) TextButton(onClick = { browser.bookmark(url) }) { Text("Remove") }
-            }
+private fun AddressEditor(initial: String, dismiss: () -> Unit, navigate: (String) -> Unit) {
+    val requester = remember { FocusRequester() }
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Action(Glyph.Back, R.string.cancel, onClick = dismiss)
+        Row(Modifier.weight(1f).background(control, CircleShape).border(2.dp, accent, CircleShape),
+            verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(value, { value = it }, Modifier.weight(1f).padding(start = 14.dp).focusRequester(requester),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink, textDirection = TextDirection.Content),
+                singleLine = true, cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { navigate(value.text) }),
+                decorationBox = { inner -> Box { if (value.text.isEmpty()) Caption(tr(R.string.search)); inner() } })
+            Action(Glyph.Close, R.string.clear) { value = TextFieldValue("") }
         }
+        Action(Glyph.Next, R.string.go, accent, value.text.isNotBlank()) { navigate(value.text) }
     }
+    LaunchedEffect(Unit) { requester.requestFocus() }
 }
 
 @Composable
-private fun ShieldSettings(browser: Browser) {
-    val flags = browser.feeds
-    Text(if (browser.focus.live.locked) "Time lock active · add restrictions only" else "Global settings for all profiles")
-    @Composable fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-        Row {
-            Text(label, Modifier.weight(1f))
-            Switch(checked, change, enabled = browser.ready && !browser.busy && !(checked && browser.focus.live.locked))
-        }
+private fun FindBar(tab: Tab, close: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var matches by remember { mutableStateOf("") }
+    val finder = tab.session.finder
+    fun find(previous: Boolean) {
+        val term = query
+        if (term.isBlank()) { finder.clear(); matches = ""; return }
+        finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
+        finder.find(term, if (previous) GeckoSession.FINDER_FIND_BACKWARDS else GeckoSession.FINDER_FIND_FORWARD)
+            .accept({ result -> if (result != null && query == term) matches = "${result.current}/${result.total}" }, {})
     }
-    toggle("Block YouTube Shorts", flags.shorts) { browser.updatePolicy(flags.copy(shorts = it)) }
-    toggle("Block Instagram Reels", flags.reels) { browser.updatePolicy(flags.copy(reels = it)) }
-    toggle("Block TikTok", flags.tiktok) { browser.updatePolicy(flags.copy(tiktok = it)) }
-    Text(browser.persistence)
-}
-
-@Composable
-private fun Diagnostics(browser: Browser, tab: Tab) {
-    val shield = browser.shield
-    var clock by remember { mutableStateOf(browser.clockDisplay()) }
-    LaunchedEffect(browser) {
-        while (true) {
-            clock = browser.clockDisplay()
-            delay(1000)
-        }
-    }
-    LazyColumn(Modifier.fillMaxWidth()) {
-        item {
-            Text("Context · ${tab.contextId}", style = MaterialTheme.typography.bodySmall)
-            Text("Rule ${shield.revision} · Background ${shield.backgroundAck} · Tab ${tab.ack}")
-            Text(browser.persistence, style = MaterialTheme.typography.bodySmall)
-            Text("$clock · ${browser.sampleStatus}", style = MaterialTheme.typography.bodySmall)
-            Strip {
-                FilterChip(shield.diagnostics, {
-                    shield.configure(!shield.diagnostics, false)
-                }, { Text("Audio + frames") })
-                FilterChip(shield.experiment, {
-                    shield.configure(true, !shield.experiment)
-                }, { Text("Loopback headers") }, enabled = shield.diagnostics)
-            }
-            Strip {
-                TextButton(onClick = browser::fixture) { Text("Fixture") }
-                TextButton(onClick = { browser.navigate("https://m.youtube.com/") }) { Text("Mobile video") }
-                TextButton(onClick = { browser.navigate("https://youtube.com/") }) { Text("Video") }
-            }
-            Strip {
-                TextButton(onClick = browser::refreshTime, enabled = !browser.syncing) { Text("Sync time") }
-                TextButton(onClick = { browser.updatePolicy() }, enabled = !browser.busy) { Text("Next revision") }
-            }
-            Text("0 = awaiting canary. Enable probes before loading. Reload to restore original media routing.",
-                style = MaterialTheme.typography.bodySmall)
-        }
-        items(tab.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
+    DisposableEffect(tab) { onDispose { finder.clear() } }
+    Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(query, { query = it; find(false) }, Modifier.weight(1f), singleLine = true,
+            placeholder = { Caption(tr(R.string.find)) }, shape = CircleShape)
+        Text(matches, style = numberStyle)
+        Action(Glyph.Back, R.string.previous) { find(true) }
+        Action(Glyph.Next, R.string.next) { find(false) }
+        Action(Glyph.Close, R.string.close, onClick = close)
     }
 }

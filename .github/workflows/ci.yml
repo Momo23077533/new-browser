@@ -45,7 +45,7 @@ jobs:
           set -euo pipefail
           node tools/check_extension.cjs | tee reports/extension.txt
           bash gradlew --no-daemon --console=plain --continue \
-            :core:test :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug \
+            :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug \
             2>&1 | tee reports/build.txt
       - name: Verify manifests, ARM64, compression, size and 16 KB support
         shell: bash
@@ -72,6 +72,7 @@ jobs:
             core/build/reports/
             core/build/test-results/
             app/build/reports/
+            app/build/test-results/
             app/build/intermediates/merged_manifests/*/*/AndroidManifest.xml
             app/build/outputs/logs/
           if-no-files-found: warn

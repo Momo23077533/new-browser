@@ -50,6 +50,7 @@ def verify(variant):
         subprocess.run([SDK / "apksigner", "verify", "--verbose", apk], check=True)
     with zipfile.ZipFile(apk) as archive:
         natives = [f for f in archive.infolist() if f.filename.startswith("lib/") and f.filename.endswith(".so")]
+        check(len(natives) == 16, f"Expected 16 ARM64 libraries in this engine build, found {len(natives)}")
         check(any(f.filename.endswith("/libxul.so") for f in natives), "Engine missing")
         for item in natives:
             check(item.filename.startswith("lib/arm64-v8a/"), f"Unexpected ABI {item.filename}")
@@ -84,6 +85,10 @@ def verify(variant):
         app = root.find("application")
         check(app.get(ANDROID + "allowBackup") == "false", "Backup enabled")
         check(app.get(ANDROID + "extractNativeLibs") == "true", "Native extraction disabled")
+        check(app.get(ANDROID + "supportsRtl") == "true", "RTL disabled")
+        launcher = next(a for a in app.findall("activity")
+                        if a.get(ANDROID + "name", "").endswith(".MainActivity"))
+        check(launcher.get(ANDROID + "launchMode") == "singleTask", "Launcher can create competing owners")
         if variant == "release":
             check(app.get(ANDROID + "debuggable") != "true", "Debuggable release")
         print(f"  Verified {path}")

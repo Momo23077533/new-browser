@@ -11,8 +11,8 @@ android {
         applicationId = "com.ribat.browser"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true }
@@ -30,6 +30,7 @@ android {
     }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(project(":core"))
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
     implementation(platform("androidx.compose:compose-bom:2026.02.01"))

@@ -37,6 +37,8 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         private set
     var experiment by mutableStateOf(false)
         private set
+    var privateReady by mutableStateOf(false)
+        private set
     var status by mutableStateOf("Starting")
         private set
     val ready get() = extension != null && worker != null && revision > 0 && backgroundAck == revision
@@ -59,9 +61,18 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         runtime.webExtensionController.ensureBuiltIn(
             "resource://android/assets/extensions/ribat_shield/", extensionId
         ).accept({ installed ->
-            extension = requireNotNull(installed)
-            installed.setMessageDelegate(Bridge(null), nativeApp)
-            status = "Waiting for Shield"
+            fun attachWorker(addon: WebExtension, privateEnabled: Boolean) {
+                extension = addon
+                privateReady = privateEnabled
+                addon.setMessageDelegate(Bridge(null), nativeApp)
+                status = "Waiting for Shield"
+            }
+            val addon = requireNotNull(installed)
+            if (addon.metaData.allowedInPrivateBrowsing) attachWorker(addon, true)
+            else runtime.webExtensionController.setAllowedInPrivateBrowsing(addon, true).accept(
+                { updated -> attachWorker(updated ?: addon, updated?.metaData?.allowedInPrivateBrowsing == true) },
+                { attachWorker(addon, false) }
+            )
         }, { error -> status = "Install failed: " + error?.javaClass?.simpleName })
     }
 

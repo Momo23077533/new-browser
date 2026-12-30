@@ -57,7 +57,7 @@ class BackupTest {
         assertEquals(2L, fresh.generation)
         assertEquals(state.usage, fresh.focus.usage)
         assertEquals(state.untilUtcMs, fresh.focus.untilUtcMs)
-        assertEquals(0L, fresh.focus.verifiedFloor)
+        assertEquals(state.verifiedFloor, fresh.focus.verifiedFloor)
         assertThrows(java.security.GeneralSecurityException::class.java) {
             source.open(bytes, "another passphrase".toCharArray())
         }
