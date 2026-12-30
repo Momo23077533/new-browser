@@ -1,0 +1,70 @@
+name: Ribat checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ||
+                ! -x "$ANDROID_HOME/build-tools/37.0.0/zipalign" ]]; then
+            sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+          cat "$ANDROID_HOME/platforms/android-37.2/source.properties" \
+              "$ANDROID_HOME/build-tools/37.0.0/source.properties" | tee reports/sdk.txt
+      - name: Verify extension and build both variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/check_extension.cjs | tee reports/extension.txt
+          bash gradlew --no-daemon --console=plain --continue \
+            :core:test :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug \
+            2>&1 | tee reports/build.txt
+      - name: Verify manifests, ARM64, compression, size and 16 KB support
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/check_apk.py | tee reports/apks.txt
+          bash gradlew :app:dependencies --configuration releaseRuntimeClasspath > reports/runtime.txt
+          grep -F 'com.google.android.gms:play-services-fido:' reports/runtime.txt
+          if grep -F ' FAILED' reports/runtime.txt; then exit 1; fi
+      - name: Upload verified APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ribat-arm64-v8a
+          path: app/build/outputs/apk/*/*.apk
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ribat-reports
+          path: |
+            reports/
+            core/build/reports/
+            core/build/test-results/
+            app/build/reports/
+            app/build/intermediates/merged_manifests/*/*/AndroidManifest.xml
+            app/build/outputs/logs/
+          if-no-files-found: warn

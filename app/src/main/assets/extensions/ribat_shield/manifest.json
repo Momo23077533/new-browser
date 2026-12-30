@@ -1,0 +1,42 @@
+{
+  "manifest_version": 2,
+  "name": "Ribat Shield",
+  "version": "1.0.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "shield@ribat.browser"
+    }
+  },
+  "permissions": [
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "webRequest",
+    "webRequestBlocking",
+    "webNavigation",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "bridge.js",
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "bridge.js",
+        "probe.js"
+      ]
+    }
+  ],
+  "web_accessible_resources": [
+    "rms.js"
+  ]
+}

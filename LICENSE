@@ -1,0 +1,15 @@
+Ribat licensing
+
+Copyright 2026 Ribat contributors.
+
+Unless a more specific license is given, this repository's original source and
+documentation are licensed under the Mozilla Public License, version 2.0.
+The complete text is in app/LICENSE.
+
+The following paths are licensed under the Apache License, version 2.0:
+  core/                                         see core/LICENSE
+  app/src/main/assets/extensions/ribat_shield/   see that directory's LICENSE
+  tools/check_extension.cjs                     see core/LICENSE
+
+Third-party components retain their own terms. See THIRD_PARTY_NOTICES.md.
+No license to use Ribat as a trademark is granted by this notice.

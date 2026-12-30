@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* During the native handshake, cover new documents before their first paint. */
+@keyframes ribatHandshake { from { opacity: 0 } to { opacity: 1 } }
+:root:not([data-ribat-ready]) {
+  animation: ribatHandshake 1800ms steps(1, end) !important;
+}
+:root[data-ribat-probe] :is(img,video,[data-ribat-bg]):not([data-ribat-seen]) {
+  opacity: 0 !important;
+}

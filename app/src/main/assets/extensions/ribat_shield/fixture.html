@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ribat · Media checks</title>
+<body>
+<h3>Ribat · Media checks</h3>
+<p>Enable Audio + frames, reload, then play at low volume. Seek using the player controls.</p>
+<audio controls loop></audio>
+<p><button id="direct">Record and play</button> <button id="mse">Record for MSE</button>
+<button id="replace">Replace player</button></p>
+<output id="status" aria-live="polite"></output>
+<video width="256" controls playsinline loop></video>
+<div id="pattern" style="width:128px;height:48px"></div>
+<img alt="Frame target" width="128" height="48">
+<script src="bridge.js"></script>
+<script src="probe.js"></script>
+<script src="fixture.js"></script>
+</body>
+</html>
