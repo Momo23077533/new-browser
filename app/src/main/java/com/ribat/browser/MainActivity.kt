@@ -36,6 +36,16 @@ class MainActivity : ComponentActivity() {
         setContent { MaterialTheme { Surface { BrowserScreen(browser) } } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        browser.foreground(true)
+    }
+
+    override fun onPause() {
+        browser.foreground(false)
+        super.onPause()
+    }
+
     override fun onStart() {
         super.onStart()
         browser.lifecycle("Foreground")
@@ -55,7 +65,7 @@ private fun Strip(content: @Composable RowScope.() -> Unit) {
 
 private enum class Panel(val label: String) {
     TABS("Tabs"), PROFILES("Profiles"), BOOKMARKS("Bookmarks"), HISTORY("History"),
-    SHIELD("Shield"), DIAGNOSTICS("Diagnostics")
+    FOCUS("Focus"), SHIELD("Shield"), DIAGNOSTICS("Diagnostics")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +148,7 @@ private fun BrowserScreen(browser: Browser) {
                                 }
                             }
                         }
+                        Panel.FOCUS -> FocusSettings(browser.focus)
                         Panel.SHIELD -> ShieldSettings(browser)
                         Panel.DIAGNOSTICS -> Diagnostics(browser, tab)
                         else -> Library(browser, tab, page == Panel.BOOKMARKS, dismiss)
@@ -160,6 +171,11 @@ private fun Blocked(reason: Reason, back: () -> Unit) {
         Reason.TIKTOK -> "This video feed is blocked in all profiles."
         Reason.SCHEME -> "Opening an external app is disabled."
         Reason.INVALID -> "Ribat could not verify this address."
+        Reason.FOCUS -> "A global Focus rule blocks this site."
+        Reason.QUOTA -> "Today's shared time allowance has been used."
+        Reason.SCHEDULE -> "This site is blocked during the scheduled window."
+        Reason.CLOCK -> "Verified time is required. Sync time in Diagnostics."
+        Reason.EXTERNAL -> "External responses cannot be opened in another app."
         Reason.WAITING -> "Waiting for the current Shield revision."
     })
     Button(onClick = back) { Text("Go back") }
@@ -219,11 +235,11 @@ private fun Library(browser: Browser, tab: Tab, bookmarks: Boolean, dismiss: () 
 @Composable
 private fun ShieldSettings(browser: Browser) {
     val flags = browser.feeds
-    Text("Global settings for all profiles")
+    Text(if (browser.focus.live.locked) "Time lock active · add restrictions only" else "Global settings for all profiles")
     @Composable fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
         Row {
             Text(label, Modifier.weight(1f))
-            Switch(checked, change, enabled = browser.ready && !browser.busy)
+            Switch(checked, change, enabled = browser.ready && !browser.busy && !(checked && browser.focus.live.locked))
         }
     }
     toggle("Block YouTube Shorts", flags.shorts) { browser.updatePolicy(flags.copy(shorts = it)) }

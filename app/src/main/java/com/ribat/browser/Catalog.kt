@@ -2,7 +2,6 @@
 package com.ribat.browser
 
 import android.content.Context
-import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,35 +22,58 @@ class Catalog(context: Context) {
     private val prefs = context.getSharedPreferences("ribat.profiles", Context.MODE_PRIVATE)
     private val legacy = mapOf("DEFAULT" to "Default", "A" to "Work", "B" to "Personal")
     val profiles = mutableStateListOf<Profile>()
-    private val retired = prefs.getStringSet("retired", emptySet()).orEmpty().toMutableSet()
+    private val retired = prefs.getStringSet("retired", emptySet()).orEmpty().toList().takeLast(512).toMutableSet()
     val pending = prefs.getStringSet("pending", emptySet()).orEmpty().toMutableSet()
 
     init {
         val saved = prefs.getString("profiles.v1", null)
-        if (saved == null) {
-            for ((key, title) in legacy) profiles.add(Profile(prefs.getString(key, null) ?: fresh(), title))
-            persist()
-        } else {
-            val rows = JSONArray(saved)
-            for (i in 0 until rows.length()) {
-                val row = rows.getJSONObject(i)
-                val profile = Profile(row.getString("id"), row.getString("title"))
-                require(profile.id !in retired && profiles.none { it.id == profile.id })
-                profile.history.addAll(read("history", profile.id))
-                profile.bookmarks.addAll(read("bookmarks", profile.id))
-                profiles.add(profile)
+        val recovered = runCatching {
+            val rows = JSONArray(requireNotNull(saved))
+            val loaded = List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                val id = row.getString("id")
+                val title = row.getString("title")
+                require(valid(id) && title.isNotBlank())
+                Profile(id, title).apply {
+                    history.addAll(read("history", id).take(250))
+                    bookmarks.addAll(read("bookmarks", id))
+                }
             }
-            require(profiles.isNotEmpty())
+            require(loaded.isNotEmpty() && loaded.distinctBy { it.id }.size == loaded.size)
+            loaded
+        }.getOrNull()
+        if (recovered != null) profiles.addAll(recovered)
+        else {
+            // Never attach an orphaned context to a freshly seeded profile.
+            for ((key, title) in legacy) {
+                val id = prefs.getString(key, null)?.takeIf { saved == null && valid(it) }
+                profiles.add(Profile(id ?: fresh(), title))
+            }
+            if (saved != null) {
+                val edit = prefs.edit()
+                for (key in prefs.all.keys.filter { it.startsWith("history.") || it.startsWith("bookmarks.") }) {
+                    val id = key.substringAfter('.')
+                    if (valid(id)) pending.add(id)
+                    edit.remove(key)
+                }
+                check(edit.putStringSet("pending", pending.toSet()).commit())
+            }
         }
+        persist()
     }
 
-    private fun read(kind: String, id: String): List<String> {
+    private fun valid(id: String) = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false) &&
+        id !in retired && id !in pending && profiles.none { it.id == id }
+
+    private fun read(kind: String, id: String): List<String> = runCatching {
         val rows = JSONArray(prefs.getString("$kind.$id", "[]"))
-        return List(rows.length()) { rows.getString(it) }
+        List(rows.length()) { rows.getString(it) }
+    }.getOrElse {
+        check(prefs.edit().remove("$kind.$id").commit())
+        emptyList()
     }
 
-    private fun fresh(): String = generateSequence { UUID.randomUUID().toString() }
-        .first { id -> id !in retired && profiles.none { it.id == id } }
+    private fun fresh(): String = generateSequence { UUID.randomUUID().toString() }.first(::valid)
 
     // The catalog must be durable before dispatching context deletion. Check commit's result.
     private fun persist(removed: String? = null) {
@@ -79,6 +101,7 @@ class Catalog(context: Context) {
         val position = profiles.indexOf(profile)
         profiles.removeAt(position)
         retired.add(profile.id)
+        while (retired.size > 512) retired.remove(retired.first())
         pending.add(profile.id)
         profile.history.clear()
         profile.bookmarks.clear()
@@ -88,7 +111,7 @@ class Catalog(context: Context) {
 
     fun cleared(id: String) {
         pending.remove(id)
-        prefs.edit { putStringSet("pending", pending.toSet()) }
+        check(prefs.edit().putStringSet("pending", pending.toSet()).commit())
     }
 
     fun visit(profile: Profile, url: String) {
@@ -96,11 +119,11 @@ class Catalog(context: Context) {
         profile.history.remove(url)
         profile.history.add(0, url)
         if (profile.history.size > 250) profile.history.removeAt(250)
-        prefs.edit { putString("history.${profile.id}", JSONArray(profile.history).toString()) }
+        check(prefs.edit().putString("history.${profile.id}", JSONArray(profile.history).toString()).commit())
     }
 
     fun bookmark(profile: Profile, url: String) {
         if (!profile.bookmarks.remove(url)) profile.bookmarks.add(0, url)
-        prefs.edit { putString("bookmarks.${profile.id}", JSONArray(profile.bookmarks).toString()) }
+        check(prefs.edit().putString("bookmarks.${profile.id}", JSONArray(profile.bookmarks).toString()).commit())
     }
 }

@@ -87,3 +87,31 @@ class ConsensusClock(
         return anchor.utc + delta
     }
 }
+
+/** Invalidation is sticky until a new consensus sample arrives. Call on the foreground dispatcher. */
+class VerifiedTime(private val clock: TrustedClock) {
+    var anchor: ClockAnchor? = null
+        private set
+    private var last = 0L
+    private var invalid = true
+
+    fun accept(sample: ClockAnchor, floor: Long): Boolean {
+        val current = clock.now(sample) ?: return false
+        if (current < maxOf(last, floor)) return false
+        anchor = sample
+        last = current
+        invalid = false
+        return true
+    }
+
+    fun now(): Long? {
+        if (invalid) return null
+        val current = anchor?.let(clock::now)
+        if (current == null || current < last) {
+            invalid = true
+            return null
+        }
+        last = current
+        return current
+    }
+}

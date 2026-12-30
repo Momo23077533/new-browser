@@ -6,12 +6,12 @@ let experiment = false;
 let masks;
 let pending = Promise.resolve();
 const report = ribatBridge(state => {
-  current = null;
+  suspendPolicy();
   if (state.base.length !== 705 || !state.terms.length ||
       !["shorts", "reels", "tiktok"].every(key => typeof state.feeds[key] === "boolean")) {
     throw new Error("Invalid Shield revision");
   }
-  current = ribatPolicy(state.base, state.terms, state.feeds);
+  activate(ribatPolicy(state.base, state.terms, state.feeds, state.focus));
   enabled = state.diagnostics;
   experiment = enabled && state.experiment;
   pending = pending.then(async () => {
@@ -29,7 +29,7 @@ const report = ribatBridge(state => {
   }).catch(() => report("Early mask unavailable"));
 }, () => {
   enabled = experiment = false;
-  current = null;
+  suspendPolicy();
 });
 
 function route({tabId, frameId, url}) {

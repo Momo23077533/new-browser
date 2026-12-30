@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import com.ribat.core.ContentPolicy
+import com.ribat.core.FocusState
+import com.ribat.core.FocusRule
 import com.ribat.core.PolicySnapshot
 import com.ribat.core.Reason
 import org.json.JSONArray
@@ -85,6 +87,16 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         broadcast()
     }
 
+    private var restrictions = emptyMap<FocusRule, Reason>()
+
+    fun restrict(state: FocusState, utc: Long?): Boolean {
+        val next = state.rules.mapNotNull { rule -> state.reason(rule, utc)?.let { rule to it } }.toMap()
+        if (restrictions == next) return false
+        restrictions = next
+        worker?.let(::send)
+        return true
+    }
+
     private fun broadcast() {
         backgroundAck = 0
         worker?.let(::send)
@@ -101,6 +113,13 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
                 .put("reels", flags.reels).put("tiktok", flags.tiktok))
             .put("diagnostics", diagnostics).put("experiment", experiment)
         if (port === worker) {
+            val blocked = JSONArray()
+            for ((rule, reason) in restrictions) {
+                val hosts = rule.category?.hosts ?: listOf(rule.target.substringBefore('/'))
+                blocked.put(JSONObject().put("hosts", JSONArray(hosts))
+                    .put("path", "/" + rule.target.substringAfter('/', "")).put("reason", reason.name))
+            }
+            state.put("focus", blocked)
             state.put("base", JSONArray(rules.lines)).put("terms", JSONArray(rules.terms))
         }
         port.postMessage(state)

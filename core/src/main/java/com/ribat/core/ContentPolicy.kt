@@ -6,12 +6,22 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 
-enum class Reason { SITE, TERMS, UNSAFE, SHORTS, REELS, TIKTOK, SCHEME, INVALID, WAITING }
+enum class Reason { SITE, TERMS, UNSAFE, SHORTS, REELS, TIKTOK, SCHEME, INVALID, WAITING, FOCUS, SCHEDULE, QUOTA, CLOCK, EXTERNAL }
 
 sealed interface Decision {
     data object Allow : Decision
     data class Redirect(val target: String) : Decision
     data class Block(val reason: Reason) : Decision
+}
+
+object FeedHosts {
+    val tiktok = listOf("tiktok.com", "tiktokv.com", "tiktokcdn.com", "musical.ly", "byteoversea.com")
+}
+
+fun Decision.popupTarget(original: String): String? = when (this) {
+    Decision.Allow -> original
+    is Decision.Redirect -> target
+    is Decision.Block -> null
 }
 
 internal fun String.within(domain: String) = this == domain || endsWith(".$domain")
@@ -39,7 +49,7 @@ class BaseIndex(lines: List<String>) {
                         require(pattern.startsWith('*') && pattern.endsWith('*'))
                         Terms.normalize(pattern.trim('*'))
                     } else null
-                    paths.getOrPut(WebUrls.host(item.substringBefore('/'))) { mutableListOf() }
+                    paths.getOrPut(WebUrls.host(item.substringBefore('/')).removePrefix("www.")) { mutableListOf() }
                         .add(path to query)
                 }
                 else -> exact.add(WebUrls.host(item))
@@ -78,15 +88,18 @@ object AddressBar {
         val value = text.trim()
         val authority = value.substringBefore('/').substringBefore('?').substringBefore('#')
         return when {
-            port.containsMatchIn(value) -> "https://$value"
-            scheme.containsMatchIn(value) -> value
+            scheme.containsMatchIn(value) && !(port.containsMatchIn(value) &&
+                (authority.substringBefore(':').equals("localhost", true) ||
+                    ('.' in authority && !value.startsWith("vnd.", true)))) -> value
             value.none(Char::isWhitespace) && ('.' in authority || authority.startsWith("[") ||
-                authority.equals("localhost", true)) -> "https://$value"
+                authority.substringBefore(':').equals("localhost", true)) -> "https://$value"
             else -> "https://www.google.com/search?q=" + URLEncoder.encode(value, "UTF-8")
         }
     }
 }
 
+private val generic = setOf("s", "p", "text", "term", "words")
+private val searchRoute = Regex("""(?:^|/)(?:search|results|images|videos|find|query|i\.js|v\.js|d\.js)(?:/|$)""")
 private val searchKeys = setOf("q", "query", "search_query", "p", "wd", "text", "search", "keyword", "keywords", "term", "s", "oq", "words")
 private val google = Regex("""(?:www\.|images\.|video\.|m\.)?google\.(?:com|[a-z]{2,3}|(?:com|co)\.[a-z]{2})""")
 private val yandex = Regex("""(?:www\.|m\.)?yandex\.(?:ru|com|com\.tr|by|kz|uz|az|eu)""")
@@ -98,7 +111,7 @@ private fun searchParts(raw: String): List<Pair<String, String>> =
 
 class ContentPolicy(lines: List<String>, terms: List<String>) {
     private val index = BaseIndex(lines)
-    private val words = terms.map(Terms::normalize).filter { ' ' !in it }.toSet()
+    private val words = terms.map(Terms::normalize).filter { it.isNotEmpty() && ' ' !in it }.toSet()
     private val phrases = terms.map(Terms::normalize).filter { ' ' in it }.toSet()
 
     private fun explicit(value: String): Boolean {
@@ -107,7 +120,7 @@ class ContentPolicy(lines: List<String>, terms: List<String>) {
             phrases.any { " $it " in " $normalized " }
     }
 
-    fun decide(input: String, snapshot: PolicySnapshot): Decision {
+    fun decide(input: String, snapshot: PolicySnapshot, document: Boolean = true): Decision {
         val url = WebUrls.parse(input) ?: return Decision.Block(when {
             index.listedScheme(input) -> Reason.SITE
             input.startsWith("https:", true) || input.startsWith("http:", true) -> Reason.INVALID
@@ -117,40 +130,53 @@ class ContentPolicy(lines: List<String>, terms: List<String>) {
         val host = url.host
         val path = url.path.lowercase(Locale.ROOT)
         val flags = snapshot.feeds
-        if (flags.tiktok && host.within("tiktok.com")) return Decision.Block(Reason.TIKTOK)
-        if (flags.shorts && host.within("youtube.com") && path.startsWith("/shorts")) {
+        if (flags.tiktok && FeedHosts.tiktok.any(host::within)) return Decision.Block(Reason.TIKTOK)
+        val segments = path.split('/')
+        if (flags.shorts && ((host.within("youtube.com") && "shorts" in segments) ||
+                ((host.within("youtube.com") || host == "youtubei.googleapis.com") &&
+                    (path == "/youtubei/v1/reel" || path.startsWith("/youtubei/v1/reel/"))))) {
             return Decision.Block(Reason.SHORTS)
         }
         if (flags.reels && host.within("instagram.com") &&
-            (path.startsWith("/reels") || path.startsWith("/reel/") || path == "/reel")) {
+            ("reels" in segments || "reel" in segments)) {
             return Decision.Block(Reason.REELS)
         }
-        val uri = URI(input)
+        val uri = URI(WebUrls.tolerated(input))
+        val search = document || searchRoute.containsMatchIn(path)
         val parts = searchParts(uri.rawQuery.orEmpty())
         if (explicit(host) || explicit(url.path) || parts.any { (key, raw) ->
-                key in searchKeys && explicit(decode(raw.substringAfter('=', "")))
+                key in searchKeys && (search || key !in generic) && explicit(decode(raw.substringAfter('=', "")))
             } || explicit(uri.fragment.orEmpty())) {
             return Decision.Block(Reason.TERMS)
         }
         val duck = host in setOf("duckduckgo.com", "www.duckduckgo.com", "safe.duckduckgo.com",
-            "html.duckduckgo.com", "lite.duckduckgo.com")
+            "html.duckduckgo.com", "lite.duckduckgo.com", "duck.com", "www.duck.com", "ddg.gg", "www.ddg.gg")
         if (duck && "!safeoff" in url.query.lowercase(Locale.ROOT)) return Decision.Block(Reason.UNSAFE)
         val route = path.trimEnd('/')
         val (key, value) = when {
-            google.matches(host) && route in setOf("/search", "/images", "/videos", "/webhp", "/imghp", "/custom", "/m/search", "") ->
+            google.matches(host) && route in setOf("/search", "/images", "/videos", "/webhp", "/imgres", "/news", "/imghp", "/custom", "/m/search", "") ->
                 "safe" to "active"
-            host in setOf("bing.com", "www.bing.com", "m.bing.com") &&
+            host in setOf("bing.com", "www.bing.com", "m.bing.com", "cn.bing.com", "www2.bing.com") &&
                 (route in setOf("", "/search", "/images", "/videos") ||
                     route.startsWith("/images/") || route.startsWith("/videos/")) -> "adlt" to "strict"
-            duck && route in setOf("", "/html", "/lite", "/search", "/i.js", "/v.js") -> "kp" to "1"
+            duck && route in setOf("", "/html", "/lite", "/search", "/i.js", "/v.js", "/d.js") -> "kp" to "1"
             yahoo.matches(host) && route.startsWith("/search") -> "vm" to "r"
             host == "search.brave.com" && route in setOf("/search", "/images", "/videos") ->
                 "safesearch" to "strict"
-            yandex.matches(host) && (route.startsWith("/search") || route.startsWith("/images") ||
+            host in setOf("startpage.com", "www.startpage.com") &&
+                (route.startsWith("/sp/") || route == "/search") -> "qadf" to "heavy"
+            host in setOf("ecosia.org", "www.ecosia.org") &&
+                route in setOf("/search", "/images", "/videos") -> "safesearch" to "strict"
+            host in setOf("qwant.com", "www.qwant.com") &&
+                route in setOf("", "/search", "/images", "/videos") -> "safesearch" to "2"
+            (yandex.matches(host) || host in setOf("ya.ru", "www.ya.ru")) && (route.startsWith("/search") || route.startsWith("/images") ||
                 route.startsWith("/video")) -> "family" to "yes"
             else -> return Decision.Allow
         }
-        val authority = if (duck) "safe.duckduckgo.com" else uri.rawAuthority
+        val authority = if (duck && route !in setOf("/i.js", "/v.js", "/d.js"))
+            "safe.duckduckgo.com" else uri.rawAuthority
+        if (uri.scheme.equals("https", true) && authority == uri.rawAuthority &&
+            parts.singleOrNull { it.first == key }?.second == "$key=$value") return Decision.Allow
         val fields = parts.filter { it.first != key && it.second.isNotEmpty() }.map { it.second }
         val query = (fields + "$key=$value").joinToString("&")
         val result = "https://" + authority + uri.rawPath.ifEmpty { "/" } + "?" + query +

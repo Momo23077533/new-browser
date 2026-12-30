@@ -69,4 +69,27 @@ class ClockTest : ClockSource {
         advance(86_400_001)
         assertNull(clock.now(sample))
     }
+
+    @Test fun verifiedTimeLatchesInvalidUntilFreshConsensus() {
+        val clock = clock { ticks + 10000 }
+        val verified = VerifiedTime(clock)
+        val first = requireNotNull(clock.synchronize(null))
+        assertFalse(verified.accept(first, first.utc + 1000))
+        assertTrue(verified.accept(first, 0))
+        advance(100)
+        assertEquals(15100L, verified.now())
+        advance(-1)
+        assertNull(verified.now())
+        advance(1000)
+        assertNull(verified.now())
+        assertTrue(verified.accept(requireNotNull(clock.synchronize(first)), 0))
+        wall -= 10000
+        assertNull(verified.now())
+        wall += 10000
+        assertNull(verified.now())
+        assertTrue(verified.accept(requireNotNull(clock.synchronize(first)), 0))
+        boot++
+        assertNull(verified.now())
+        assertTrue(FocusState(untilUtcMs = 17000).verified(verified.now()).locked)
+    }
 }

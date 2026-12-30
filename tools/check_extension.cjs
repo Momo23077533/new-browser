@@ -90,7 +90,9 @@ const [before, body] = requests.map(r => r.fn);
 const state = {ruleRevision: 2, feeds: flags(7), base, terms, diagnostics: false, experiment: false};
 const main = url => before({url, type: "main_frame"});
 const normal = "https://m.youtube.com/results?search_query=safe+travel";
-assert.equal(main(normal).cancel, true);
+const held = main(normal);
+const heldBlock = main("https://24porn.com/");
+assert.equal(typeof held.then, "function");
 assert.throws(() => configure({...state, base: []}));
 assert.equal(replies.length, 0);
 configure(state);
@@ -105,7 +107,8 @@ configure({...state, ruleRevision: 3, feeds: flags(6)});
 configure(state);
 assert.equal(JSON.stringify(main("https://m.youtube.com/shorts/a")), "{}");
 disconnect();
-assert.equal(main(normal).cancel, true);
+const reconnected = main(normal);
+assert.equal(typeof reconnected.then, "function");
 retry();
 configure({...state, ruleRevision: 4});
 
@@ -142,7 +145,17 @@ for (const domain of ["www.youtube.com", "m.youtube.com", "youtubei.googleapis.c
   }
   const signed = {name: "Authorization", value: "test"};
   const input = [signed, {name: "yOuTuBe-RESTRICT", value: "Off"}];
-  const output = requestHeaders({url, requestHeaders: input}).requestHeaders;
+  const sameOrigin = {url, type: "xmlhttprequest", method: "POST", documentUrl: "https://" + domain + "/", requestHeaders: input};
+  assert.equal(requestHeaders({...sameOrigin, method: "OPTIONS"}).requestHeaders, undefined);
+  assert.equal(requestHeaders({...sameOrigin, documentUrl: "https://unrelated.example/"}).requestHeaders, undefined);
+  assert.equal(requestHeaders({...sameOrigin, requestHeaders: [
+    {name: "Origin", value: "https://unrelated.example"}
+  ]}).requestHeaders, undefined);
+  if (domain === "youtubei.googleapis.com") {
+    assert.equal(requestHeaders({...sameOrigin, documentUrl: normal}).requestHeaders, undefined);
+    assert.equal(requestHeaders({...sameOrigin, documentUrl: undefined}).requestHeaders, undefined);
+  }
+  const output = requestHeaders(sameOrigin).requestHeaders;
   assert.equal(output[0], signed);
   assert.equal(output.length, 2);
   assert.equal(output[1].name, "YouTube-Restrict");
@@ -157,7 +170,7 @@ for (const url of ["https://rr1.googlevideo.com/videoplayback?sig=x%2Fy&range=0-
 route({tabId: 5, frameId: 0, url: normal});
 assert.equal(messages.length, 0);
 assert.equal(body({
-  method: "POST", type: "xmlhttprequest", tabId: 5, frameId: 0, documentUrl: normal,
+  url: normal, method: "POST", type: "xmlhttprequest", tabId: 5, frameId: 0, documentUrl: normal,
   requestBody: {formData: {query: ["nsfw"]}}
 }).cancel, true);
 assert.equal(messages.at(-1).destination, "moz-extension://shield/blocked.html#TERMS");
@@ -181,4 +194,34 @@ for (const override of [{method: "POST"}, {statusCode: 302}, {frameId: 1},
 }
 configure({...state, ruleRevision: 6, experiment: true});
 assert.equal(headers(details).responseHeaders, undefined);
-console.log(base.length + " rules, " + fixtures.length + " parity cases, blocked-page Back, revision gating, SPA, search POSTs, strict headers, playback URLs, loopback guard and RMS verified.");
+const blank = environment.ribatPolicy(["www.example.com/bad"], ["", "  ", "إباحية", "هدى"], flags(7));
+assert.equal(blank.decide("https://example.com/bad").reason, "SITE");
+assert.equal(blank.decide("https://example.com/#100%").reason, undefined);
+assert.equal(blank.decide("https://example.com/?q=ابـاحيه").reason, "TERMS");
+assert.equal(blank.decide("https://example.com/?q=هدي").reason, "TERMS");
+for (const key of ["s", "p", "text", "term", "words"]) {
+  const url = "https://api.example.com/files/record?" + key + "=porn";
+  assert.equal(before({url, type: "image"}).cancel, undefined);
+  assert.equal(before({url, type: "xmlhttprequest"}).cancel, undefined);
+  assert.equal(main(url).redirectUrl, "moz-extension://shield/blocked.html#TERMS");
+  assert.equal(before({url: url.replace("files", "search"), type: "xmlhttprequest"}).cancel, true);
+}
+for (const requestBody of [
+  {formData: {q: ["dogs !safeoff"]}},
+  {raw: [{bytes: new TextEncoder().encode("q=birds+%21safeoff").buffer}]}
+]) {
+  assert.equal(body({url: "https://safe.duckduckgo.com/html/", method: "POST", requestBody}).cancel, true);
+}
+configure({...state, ruleRevision: 7, focus: [{hosts: ["site.test"], path: "/videos", reason: "QUOTA"}]});
+assert.equal(main("https://m.site.test/videos/123").redirectUrl, "moz-extension://shield/blocked.html#QUOTA");
+assert.equal(before({url: "https://site.test/videos/123", type: "media"}).cancel, true);
+assert.equal(main("https://site.test/videosomething").redirectUrl, undefined);
+Promise.all([held, heldBlock, reconnected]).then(([safe, denied, resumed]) => {
+  assert.equal(JSON.stringify(safe), "{}");
+  assert.equal(denied.redirectUrl, "moz-extension://shield/blocked.html#SITE");
+  assert.equal(JSON.stringify(resumed), "{}");
+  console.log(base.length + " rules, " + fixtures.length + " parity cases, blocked-page Back, revision gating, SPA, search POSTs, strict headers, playback URLs, loopback guard, CORS scope, Focus and RMS verified.");
+  process.exitCode = 0;
+});
+// A promise left unresolved must fail the check even when the event loop drains.
+process.exitCode = 1;

@@ -14,7 +14,7 @@ class PolicyTest {
 
     @Test fun malformedUrlsAreRejected() {
         listOf("", "/relative", "https:bad", "http://", "file:///x", "https://u:p@a/",
-            "https://a:0", "https://a:65536", "https://a/%GG", "http://bad..host",
+            "https://a:0", "https://a:65536", "http://bad..host",
             "https://host/%00", "https://host/%5cfoo", "https://a/?q=%ff",
             "https://bad\\host/").forEach { assertNull(it, WebUrls.parse(it)) }
     }
@@ -54,7 +54,7 @@ class PolicyTest {
             (original.rules as MutableList).clear()
         }
         assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(0, 1) }
-        assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(1, 2) }
+        assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(1, 3) }
         assertThrows(IllegalArgumentException::class.java) {
             PolicySnapshot.restore(PolicySnapshot.MAX_REVISION, 1).next()
         }

@@ -44,7 +44,7 @@ class SecureState(context: Context) : StateStore {
         }
         val key = keys.getKey(edition.keyPrefix + floor, null) as SecretKey
         return GcmStateCodec(edition, key).open(file.readFully(), floor).also {
-            check(it.revision == floor)
+            check(it.generation == floor)
         }
     }
 
@@ -52,9 +52,9 @@ class SecureState(context: Context) : StateStore {
     override fun save(policy: PolicySnapshot) {
         val previous = generations()
         val floor = previous.maxOrNull() ?: 0L
-        require(policy.revision == floor + 1)
+        require(policy.generation == floor + 1)
         val spec = KeyGenParameterSpec.Builder(
-            edition.keyPrefix + policy.revision,
+            edition.keyPrefix + policy.generation,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -70,7 +70,7 @@ class SecureState(context: Context) : StateStore {
             file.failWrite(stream)
             throw error
         }
-        check(read()?.revision == policy.revision)
+        check(read()?.generation == policy.generation)
         previous.forEach { keys.deleteEntry(edition.keyPrefix + it) }
     }
 }

@@ -15,6 +15,8 @@ fun interface UrlCanonicalizer {
 }
 
 object WebUrls : UrlCanonicalizer {
+    private val stray = Regex("%(?![0-9a-fA-F]{2})")
+    internal fun tolerated(input: String) = stray.replace(input, "%25")
     private val authority = Regex("""(\[[0-9A-Fa-f:.]+\]|[^:@\[\]]+)(?::([0-9]{1,5}))?""")
 
     internal fun host(input: String): String {
@@ -30,7 +32,7 @@ object WebUrls : UrlCanonicalizer {
 
     override fun parse(input: String): SiteUrl? = try {
         require(input.length <= 16384 && '\\' !in input)
-        val uri = URI(input)
+        val uri = URI(tolerated(input))
         require(uri.scheme?.lowercase(Locale.ROOT) in setOf("https", "http"))
         val match = requireNotNull(authority.matchEntire(requireNotNull(uri.rawAuthority)))
         val port = match.groupValues[2]
@@ -58,13 +60,14 @@ object WebUrls : UrlCanonicalizer {
 }
 
 object Terms {
-    private val invisible = Regex("""[\p{Cf}\u034F\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\uFE00-\uFE0F]+""")
+    private val invisible = Regex("""[\p{Cf}\u034F\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\uFE00-\uFE0F\x{E0100}-\x{E01EF}]+""")
     private val alef = Regex("[أإآٱ]")
     private val separator = Regex("""[^\p{L}\p{M}\p{N}]+""")
 
     fun normalize(text: String): String {
         val folded = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
-        return separator.replace(alef.replace(invisible.replace(folded, ""), "ا"), " ").trim()
+        return separator.replace(alef.replace(invisible.replace(folded, ""), "ا")
+            .replace('ة', 'ه').replace('ى', 'ي'), " ").trim()
     }
 }
 
@@ -119,6 +122,8 @@ data class FeedSettings(val shorts: Boolean = true, val reels: Boolean = true, v
 class PolicySnapshot private constructor(
     val revision: Long,
     val schemaVersion: Int,
+    val generation: Long,
+    val focus: FocusState,
     val feeds: FeedSettings,
     rules: Collection<SiteRule>,
     terms: Collection<String>,
@@ -128,7 +133,9 @@ class PolicySnapshot private constructor(
     val terms: List<String> = Collections.unmodifiableList(terms.map(Terms::normalize).distinct())
 
     init {
-        require(schemaVersion == 1 && revision in 1..MAX_REVISION)
+        require(schemaVersion in 1..2 && revision in 1..MAX_REVISION && generation in revision..MAX_REVISION)
+        if (schemaVersion == 1) require(generation == revision && !focus.locked && focus.rules.isEmpty() &&
+            focus.verifiedFloor == 0L)
         require(this.terms.none { it.isBlank() })
     }
 
@@ -136,7 +143,41 @@ class PolicySnapshot private constructor(
         rules: Collection<SiteRule> = this.rules,
         terms: Collection<String> = this.terms,
         feeds: FeedSettings = this.feeds,
-    ) = PolicySnapshot(revision + 1, schemaVersion, feeds, rules, terms)
+        focus: FocusState = this.focus,
+    ): PolicySnapshot {
+        this.focus.validate(focus)
+        if (this.focus.locked) {
+            require(feeds.bits() and this.feeds.bits() == this.feeds.bits())
+            require(rules.containsAll(this.rules) && terms.containsAll(this.terms))
+        }
+        return PolicySnapshot(revision + 1, 2, generation + 1, focus, feeds, rules, terms)
+    }
+
+    /** Accounting does not invalidate the extension canary. */
+    fun checkpoint(ledger: FocusState, trustedUtc: Long?): PolicySnapshot {
+        require(ledger.rules == focus.rules && ledger.untilUtcMs == focus.untilUtcMs &&
+            ledger.verifiedFloor == focus.verifiedFloor)
+        focus.validate(ledger)
+        return PolicySnapshot(revision, 2, generation + 1, ledger.verified(trustedUtc), feeds, rules, terms)
+    }
+
+    fun importBackup(other: PolicySnapshot): PolicySnapshot {
+        require(other.schemaVersion == 2)
+        if (focus.locked) {
+            focus.validate(other.focus)
+            // A foreign backup cannot claim a newer day to clear local usage.
+            focus.usage.forEach { (target, spent) -> require(other.focus.usage[target]?.day == spent.day) }
+        }
+        val spent = other.focus.usage.toMutableMap()
+        for (rule in other.focus.rules.filter { it.kind == RuleKind.DAILY_QUOTA }) {
+            val local = focus.usage[rule.target] ?: continue
+            val remote = spent[rule.target]
+            if (remote == null || local.day > remote.day ||
+                (local.day == remote.day && local.millis > remote.millis)) spent[rule.target] = local
+        }
+        val merged = FocusState(other.focus.rules, spent, other.focus.untilUtcMs, focus.verifiedFloor)
+        return next(other.rules, other.terms, other.feeds, merged)
+    }
 
     override fun matches(url: SiteUrl): Boolean {
         if (buckets.isNotEmpty()) {
@@ -161,6 +202,8 @@ class PolicySnapshot private constructor(
             rules: Collection<SiteRule> = emptyList(),
             terms: Collection<String> = emptyList(),
             feeds: FeedSettings = FeedSettings(),
-        ) = PolicySnapshot(revision, schemaVersion, feeds, rules, terms)
+            focus: FocusState = FocusState(),
+            generation: Long = revision,
+        ) = PolicySnapshot(revision, schemaVersion, generation, focus, feeds, rules, terms)
     }
 }

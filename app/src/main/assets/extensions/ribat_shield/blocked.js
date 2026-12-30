@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 const explanations = {
+  FOCUS: "A global Focus rule blocks this address.",
+  QUOTA: "All profiles have used today's shared allowance.",
+  SCHEDULE: "This site is currently scheduled off.",
+  CLOCK: "Verified time is required. Sync time in Diagnostics.",
+  EXTERNAL: "Opening external responses is disabled.",
   SITE: "This address matches the built-in blocklist.",
   TERMS: "This address or search contains a restricted term.",
   UNSAFE: "This search would turn strict filtering off.",
