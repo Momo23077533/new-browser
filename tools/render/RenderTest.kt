@@ -125,6 +125,29 @@ class RenderTest {
         }
     }
 
+    @Test fun voicePanels() {
+        capture("voice") {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                VoiceControls(com.ribat.core.VoiceSettings(), "missing", false, true, "off", false, { _, _ -> }, {})
+                VoiceControls(com.ribat.core.VoiceSettings(true), "ready", true, true, "filtered", true, { _, _ -> }, {})
+                Chrome("https://example.org", false, true, false, false, 2, Modifier, {}, {}, {}, {},
+                    voiceStatus("protected", "ready"))
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "ar-rEG-ldrtl-w360dp-h844dp-xhdpi")
+    fun arabicVoicePanel() {
+        capture("ar-voice", rtl = true) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                VoiceControls(com.ribat.core.VoiceSettings(true, true), "ready", true, true, "filtered", false,
+                    { _, _ -> }, {})
+                Chrome("https://example.org", false, true, false, false, 2, Modifier, {}, {}, {}, {},
+                    voiceStatus("filtered", "ready"))
+            }
+        }
+    }
+
     @Test fun appearanceDefaultsAndPersistence() {
         val owner = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val initial = Appearance(owner.get())

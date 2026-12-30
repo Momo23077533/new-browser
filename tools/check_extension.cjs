@@ -58,6 +58,7 @@ const environment = {
   clearTimeout() {}, setTimeout(fn) { retry = fn; },
   browser: {
     runtime: {
+      onConnect: {addListener() {}},
       getURL: path => "moz-extension://shield/" + path,
       connectNative: app => {
         assert.equal(app, "ribat_shield");

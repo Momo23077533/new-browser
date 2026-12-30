@@ -39,5 +39,5 @@ function ribatBridge(configure, disconnected = () => {}) {
     }
   }
   connect();
-  return value => send("metric", value);
+  return (value, type = "metric") => send(type, value);
 }

@@ -180,7 +180,8 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
                 finding -> FindBar(tab) { show(null) }
                 else -> Chrome(tab.retryUrl ?: tab.address, tab.privateMode, tab.secure && tab.retryUrl == null,
                     tab.loading, tab.blocked != null, count, gestures, { editing = true }, ::show,
-                    { tab.session.stop() }, browser::reload)
+                    { tab.session.stop() }, browser::reload,
+                    if (browser.voice.enabled) voiceStatus(tab.voiceState, browser.shield.pack) else null)
             }
         }
     }
@@ -260,7 +261,7 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
 @Composable
 internal fun Chrome(address: String, privateMode: Boolean, secure: Boolean, loading: Boolean,
                     blocked: Boolean, count: Int, gestures: Modifier, edit: () -> Unit, show: (Panel) -> Unit,
-                    stop: () -> Unit, reload: () -> Unit) {
+                    stop: () -> Unit, reload: () -> Unit, voiceLabel: String? = null) {
     Row(Modifier.fillMaxWidth().background(paper).padding(horizontal = 7.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).then(gestures).clip(RoundedCornerShape(24.dp))
@@ -269,10 +270,11 @@ internal fun Chrome(address: String, privateMode: Boolean, secure: Boolean, load
             val tint = if (privateMode) Color.White else ink
             Action(if (privateMode) Glyph.Private else if (secure) Glyph.Shield else Glyph.Globe,
                 R.string.site_info, if (secure && !privateMode) accent else tint) { show(Panel.SITE) }
-            Box(Modifier.weight(1f).tap(action = edit), contentAlignment = Alignment.CenterStart) {
+            Column(Modifier.weight(1f).tap(action = edit), verticalArrangement = Arrangement.Center) {
                 Text(domain(address).ifBlank { tr(R.string.app_name) }, color = tint,
                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.ContentOrLtr),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (voiceLabel != null) Caption(voiceLabel, if (privateMode) Color.White else accent)
             }
             if (loading) Action(Glyph.Close, R.string.stop, tint, onClick = stop)
             else Action(Glyph.Refresh, R.string.reload, tint, !blocked, reload)

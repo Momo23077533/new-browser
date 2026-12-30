@@ -44,6 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           node tools/check_extension.cjs | tee reports/extension.txt
+          node tools/voice/check.cjs | tee reports/voice.txt
           bash gradlew --no-daemon --console=plain --continue \
             :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug \
             2>&1 | tee reports/build.txt

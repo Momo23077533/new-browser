@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
-let enabled = false;
+let enabled = false, voiceOnly = false;
 let experiment = false;
 let masks;
 let pending = Promise.resolve();
@@ -12,7 +12,9 @@ const report = ribatBridge(state => {
     throw new Error("Invalid Shield revision");
   }
   activate(ribatPolicy(state.base, state.terms, state.feeds, state.focus));
-  enabled = state.diagnostics;
+  voiceOnly = !!state.voice?.enabled;
+  ribatHost.sync(state.voice || {enabled:false, stereo:false}, report);
+  enabled = state.diagnostics && !state.voice?.enabled;
   experiment = enabled && state.experiment;
   pending = pending.then(async () => {
     if (enabled && !masks) {
@@ -28,6 +30,7 @@ const report = ribatBridge(state => {
     }
   }).catch(() => report("Early mask unavailable"));
 }, () => {
+  ribatHost.sync(null);
   enabled = experiment = false;
   suspendPolicy();
 });
@@ -35,7 +38,7 @@ const report = ribatBridge(state => {
 function route({tabId, frameId, url}) {
   if (frameId !== 0 || !current || !/^https?:/i.test(url)) return;
   const {reason, target} = current.decide(url);
-  if (reason || target || enabled) {
+  if (reason || target || enabled || voiceOnly) {
     browser.tabs.sendMessage(tabId, {
       ribathistory: true, source: url, destination: reason ? blocked(reason) : target
     }).catch(() => {});

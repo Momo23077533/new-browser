@@ -171,7 +171,7 @@
     <string name="minutes_short">min/day</string>
     <string name="verified">Verified</string>
     <string name="no_quorum">Time unverified</string>
-    <string name="verified_state">State verified · schema 2 · generation %1$d</string>
+    <string name="verified_state">State verified · schema 3 · generation %1$d</string>
     <string name="saving">Saving generation %1$d</string>
     <string name="state_failed">Secure state unavailable</string>
     <string name="updated">Global settings updated</string>
@@ -180,4 +180,27 @@
     <string name="exported">Encrypted backup exported</string>
     <string name="backup_error">Check the file, passphrase and storage access.</string>
     <string name="cleanup_error">Site data cleanup pending. Ribat will retry at next startup.</string>
+    <string name="playback">Media playback</string>
+    <string name="isolation">Music isolation</string>
+    <string name="voice_only">Voice only</string>
+    <string name="voice_hint">Mute if processing fails. Speech detection can miss words or let some music through.</string>
+    <string name="voice_locked">Locked until Focus expires</string>
+    <string name="voice_mono">Mono</string>
+    <string name="voice_stereo">Stereo</string>
+    <string name="voice_off">Off</string>
+    <string name="pack_ready">Voice pack verified · offline ready</string>
+    <string name="pack_get">Download voice pack · 7.98 MB</string>
+    <string name="pack_missing">Voice pack required</string>
+    <string name="pack_check">Checking voice pack…</string>
+    <string name="pack_fetch">Downloading and verifying…</string>
+    <string name="pack_error">Download or verification failed</string>
+    <string name="voice_download_hint">Downloads once from GitHub. Audio stays on this device. Stereo uses two filters.</string>
+    <string name="voice_failed">Muted · filter unavailable</string>
+    <string name="voice_wait">Voice only · waiting</string>
+    <string name="voice_run">Voice only · filtering</string>
+    <string name="voice_protected">Muted · protected</string>
+    <string name="voice_unreadable">Silent or unreadable</string>
+    <string name="voice_missing">Muted · pack required</string>
+    <string name="voice_warm">Muted · preparing</string>
+    <string name="voice_probe">Turn off Voice only to use audio diagnostics.</string>
 </resources>

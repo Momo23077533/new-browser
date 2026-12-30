@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Ribat Shield",
-  "version": "3.0.0",
+  "version": "5.0.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@ribat.browser"
@@ -22,10 +22,23 @@
       "bridge.js",
       "policy.js",
       "requests.js",
+      "voice-host.js",
       "background.js"
     ]
   },
   "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "voice.js"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "http://*/*",
@@ -58,6 +71,8 @@
   ],
   "web_accessible_resources": [
     "rms.js",
-    "blocked.html"
-  ]
+    "blocked.html",
+    "voice-worklet.js"
+  ],
+  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'"
 }

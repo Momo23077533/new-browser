@@ -56,7 +56,15 @@ def verify(variant):
             check(item.filename.startswith("lib/arm64-v8a/"), f"Unexpected ABI {item.filename}")
             check(item.compress_type == zipfile.ZIP_DEFLATED, f"Stored library {item.filename}")
             check_elf(archive.read(item), item.filename)
-        for asset in ("manifest.json", "probe.js", "rms.js", "background.js", "fixture.html",
+        for name, digest in {
+            "filter.bin": "7759edba362fed1b39de96b3d964883b9b156b7fa1f5e1390f92be86f9b71400",
+            "post.bin": "ee49c22e3e441e896506acef5734807e7c6a3df2c6bdc1fdcf7f0a4ccf488583",
+        }.items():
+            asset = archive.getinfo("assets/extensions/ribat_shield/" + name)
+            check(hashlib.sha256(archive.read(asset)).hexdigest() == digest, f"Voice runtime mismatch {name}")
+            print(f"  Verified {name} compressed size {asset.compress_size:,}")
+        for asset in ("voice-host.js", "voice-worker.js", "voice-worklet.js", "isolation.js", "voice.js",
+                      "RNNoise-LICENSE.txt", "DeepFilterNet-LICENSE.txt", "manifest.json", "probe.js", "rms.js", "background.js", "fixture.html",
                       "requests.js", "policy.js", "shorts.css", "reels.css", "blocked.html",
                       "blocked.js", "bridge.js"):
             name = "assets/extensions/ribat_shield/" + asset
@@ -85,6 +93,11 @@ def verify(variant):
         app = root.find("application")
         check(app.get(ANDROID + "allowBackup") == "false", "Backup enabled")
         check(app.get(ANDROID + "extractNativeLibs") == "true", "Native extraction disabled")
+        for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK"):
+            check("android.permission." + permission in permissions, f"Missing {permission}")
+        service = next(a for a in app.findall("service") if a.get(ANDROID + "name", "").endswith(".PlaybackService"))
+        check(service.get(ANDROID + "foregroundServiceType") == "mediaPlayback" and
+              service.get(ANDROID + "exported") == "false", "Invalid playback service")
         check(app.get(ANDROID + "supportsRtl") == "true", "RTL disabled")
         launcher = next(a for a in app.findall("activity")
                         if a.get(ANDROID + "name", "").endswith(".MainActivity"))

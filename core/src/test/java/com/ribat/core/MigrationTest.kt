@@ -44,7 +44,7 @@ class MigrationTest {
     @Test fun schemaOneCanMigrateWithStagedSuccessor() {
         val old = PolicySnapshot.restore(1, 1, terms = listOf("example"))
         val upgraded = restore(keys.getValue(1).seal(old, 0), 1, 2)!!.next()
-        assertEquals(2, upgraded.schemaVersion)
+        assertEquals(3, upgraded.schemaVersion)
         assertEquals(2L, upgraded.generation)
         assertEquals(old.terms, upgraded.terms)
     }

@@ -171,7 +171,7 @@
     <string name="minutes_short">دقيقة يوميًا</string>
     <string name="verified">موثّق</string>
     <string name="no_quorum">الوقت غير موثّق</string>
-    <string name="verified_state">تم التحقق من الحالة · الإصدار ٢ · الجيل %1$d</string>
+    <string name="verified_state">تم التحقق من الحالة · الإصدار ٣ · الجيل %1$d</string>
     <string name="saving">جارٍ حفظ الجيل %1$d</string>
     <string name="state_failed">الحالة الآمنة غير متاحة</string>
     <string name="updated">تم تحديث الإعدادات العامة</string>
@@ -180,4 +180,27 @@
     <string name="exported">تم تصدير النسخة المشفّرة</string>
     <string name="backup_error">تحقق من الملف وعبارة المرور وإذن التخزين.</string>
     <string name="cleanup_error">تنظيف بيانات المواقع معلّق. سيعيد رِبَاط المحاولة عند التشغيل التالي.</string>
+    <string name="playback">تشغيل الوسائط</string>
+    <string name="isolation">عزل الموسيقى</string>
+    <string name="voice_only">الصوت البشري فقط</string>
+    <string name="voice_hint">يُكتم الصوت إذا تعذّرت المعالجة. قد تُحذف بعض الكلمات أو تمرّ بعض الموسيقى.</string>
+    <string name="voice_locked">مقفل حتى انتهاء وقت التركيز</string>
+    <string name="voice_mono">أحادي</string>
+    <string name="voice_stereo">مجسّم</string>
+    <string name="voice_off">إيقاف</string>
+    <string name="pack_ready">تم التحقّق من حزمة الصوت · متاحة دون إنترنت</string>
+    <string name="pack_get">تنزيل حزمة الصوت · ٧٫٩٨ م.ب.</string>
+    <string name="pack_missing">حزمة الصوت مطلوبة</string>
+    <string name="pack_check">جارٍ التحقّق من حزمة الصوت…</string>
+    <string name="pack_fetch">جارٍ التنزيل والتحقّق…</string>
+    <string name="pack_error">تعذّر التنزيل أو التحقّق</string>
+    <string name="voice_download_hint">يتم التنزيل مرة واحدة من مستودع المشروع. يبقى الصوت على الجهاز. يستخدم الوضع المجسّم مرشّحين.</string>
+    <string name="voice_failed">مكتوم · تعذّرت المعالجة</string>
+    <string name="voice_wait">صوت بشري · انتظار</string>
+    <string name="voice_run">صوت بشري · تنقية</string>
+    <string name="voice_protected">مكتوم · محمي</string>
+    <string name="voice_unreadable">صامت أو غير مقروء</string>
+    <string name="voice_missing">مكتوم · الحزمة مطلوبة</string>
+    <string name="voice_warm">مكتوم · تجهيز</string>
+    <string name="voice_probe">أوقف وضع الصوت البشري فقط لتشغيل تشخيص الصوت.</string>
 </resources>

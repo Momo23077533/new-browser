@@ -32,7 +32,7 @@ private fun Options(labels: List<Int>, selected: Int, select: (Int) -> Unit) {
 }
 
 @Composable
-fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit) {
+fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit, voicePanel: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Text(tr(R.string.appearance), style = titleStyle)
@@ -77,6 +77,7 @@ fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit) {
                 }
             }
         }
+        voicePanel()
         Column(Modifier.fillMaxWidth().frame()) {
             Entry(Glyph.Shield, tr(R.string.shield_focus)) { show(Panel.SHIELD) }
             HorizontalDivider()
@@ -149,7 +150,9 @@ fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
                 TextButton(onClick = { browser.updatePolicy() }, enabled = !browser.busy) { Text(tr(R.string.next_revision)) }
             }
             Text(tr(R.string.probe_note), color = muted, style = labelStyle)
-            Entry(Glyph.Lab, tr(R.string.probe), end = { Switch(shield.diagnostics, null) }) {
+            if (browser.voice.enabled) Caption(tr(R.string.voice_probe))
+            Entry(Glyph.Lab, tr(R.string.probe), enabled = !browser.voice.enabled,
+                end = { Switch(shield.diagnostics, null, enabled = !browser.voice.enabled) }) {
                 shield.configure(!shield.diagnostics, false)
             }
             Entry(Glyph.Settings, tr(R.string.headers), enabled = shield.diagnostics, end = {
@@ -164,5 +167,65 @@ fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
         }
         if (tab.events.isEmpty()) item { Caption(tr(R.string.empty_lab)) }
         items(tab.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+fun voiceStatus(state: String, pack: String) = tr(when {
+    pack != "ready" -> R.string.voice_missing
+    state == "filtered" -> R.string.voice_run
+    state == "protected" -> R.string.voice_protected
+    state == "unreadable" -> R.string.voice_unreadable
+    state == "warming" -> R.string.voice_warm
+    state == "failed" -> R.string.voice_failed
+    else -> R.string.voice_wait
+})
+
+@Composable
+fun VoicePanel(browser: Browser, compact: Boolean = false) {
+    val settings = browser.voice
+    val pack = browser.shield.pack
+    val locked = browser.focus.live.locked && settings.enabled
+    val enabled = browser.ready && !browser.busy && !browser.focus.transferring
+    VoiceControls(settings, pack, locked, enabled, browser.active?.voiceState.orEmpty(), compact,
+        browser.focus::voice, browser.shield::download)
+}
+
+@Composable
+internal fun VoiceControls(settings: com.ribat.core.VoiceSettings, pack: String, locked: Boolean, enabled: Boolean,
+                           state: String, compact: Boolean, change: (Boolean, Boolean) -> Unit, download: () -> Unit) {
+    val status = if (settings.enabled) voiceStatus(state, pack)
+        else tr(R.string.voice_off)
+    Column(Modifier.fillMaxWidth().frame().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().tap(enabled && !locked) {
+            change(!settings.enabled, settings.stereo)
+        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconMark(if (locked) Glyph.Lock else Glyph.Lab, if (settings.enabled) accent else ink)
+            Column(Modifier.weight(1f)) {
+                Text(tr(R.string.isolation), fontWeight = FontWeight.Bold)
+                Caption(status)
+            }
+            Switch(settings.enabled, null, enabled = enabled && !locked)
+        }
+        if (locked) Caption(tr(R.string.voice_locked))
+        if (!compact) {
+            Text(tr(R.string.voice_only), fontWeight = FontWeight.Bold)
+            Text(tr(R.string.voice_hint), style = labelStyle, color = muted)
+            Options(listOf(R.string.voice_mono, R.string.voice_stereo), if (settings.stereo) 1 else 0) {
+                if (enabled) change(settings.enabled, it == 1)
+            }
+            Text(tr(R.string.voice_download_hint), style = labelStyle, color = muted)
+        }
+        if (!compact || settings.enabled) {
+            Caption(tr(when (pack) {
+                "missing" -> R.string.pack_missing
+                "downloading" -> R.string.pack_fetch
+                "ready" -> R.string.pack_ready
+                "invalid" -> R.string.pack_error
+                else -> R.string.pack_check
+            }))
+            if (pack == "missing" || pack == "invalid") Primary(tr(R.string.pack_get),
+                Modifier.fillMaxWidth(), enabled, action = download)
+        }
     }
 }

@@ -92,8 +92,8 @@ class FocusController private constructor(
         val initial = withContext(Dispatchers.IO) {
             val previous = store.read()
             when {
-                previous == null -> PolicySnapshot.restore(1, 2).also(store::save)
-                previous.schemaVersion == 1 -> previous.next().also(store::save)
+                previous == null -> PolicySnapshot.restore(1, 3).also(store::save)
+                previous.schemaVersion < 3 -> previous.next().also(store::save)
                 else -> previous
             }
         }
@@ -142,6 +142,10 @@ class FocusController private constructor(
         } catch (_: IllegalArgumentException) {
             message = app.getString(R.string.rejected)
         }
+    }
+
+    fun voice(enabled: Boolean, stereo: Boolean) = change {
+        it.next(voice = com.ribat.core.VoiceSettings(enabled, stereo))
     }
 
     fun feeds(flags: FeedSettings) = change { it.next(feeds = flags) }

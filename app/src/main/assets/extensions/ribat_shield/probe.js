@@ -25,16 +25,18 @@
   }
   document.addEventListener("DOMContentLoaded", applyFeeds, {once: true});
   const bridge = ribatBridge(state => {
+    ribatVoice.reporter(bridge);
     feeds = state.feeds;
     applyFeeds();
-    if (enabled !== state.diagnostics) {
-      enabled = state.diagnostics;
+    if (enabled !== (state.diagnostics && !state.voice.enabled)) {
+      enabled = state.diagnostics && !state.voice.enabled;
       if (enabled) start();
       else stop();
     }
     document.documentElement?.setAttribute("data-ribat-ready", "");
   });
 
+  ribatVoice.reporter(bridge);
   function log(text) {
     if (!enabled) return;
     if (performance.now() >= resetAt) {
@@ -54,7 +56,7 @@
 
   function audioContext() {
     if (!audio) {
-      audio = new AudioContext();
+      audio = ribatVoice.context();
       audio.onstatechange = () => log("Context " + audio.state);
     }
     return audio;
@@ -67,7 +69,7 @@
   }
 
   async function sample(element) {
-    if (!enabled || element.paused || !element.isConnected) return;
+    if (!ribatVoice.allowProbe() || !enabled || element.paused || !element.isConnected) return;
     if (element.mediaKeys) return log("Audio protected · skipped");
     if (tracks.has(element)) {
       resume();
@@ -81,7 +83,7 @@
       if (!audio.audioWorklet) throw new DOMException("", "NotSupportedError");
       moduleReady ??= audio.audioWorklet.addModule(browser.runtime.getURL("rms.js"));
       await moduleReady;
-      if (!enabled || !element.isConnected) {
+      if (!enabled || !ribatVoice.allowProbe() || !element.isConnected) {
         tracks.delete(element);
         return;
       }
@@ -93,13 +95,14 @@
             " · " + document.visibilityState);
       };
       // Only reroute after module and processor initialization have succeeded.
-      const input = audio.createMediaElementSource(element);
+      const input = ribatVoice.source(element);
+      input.disconnect();
       track.node = node;
       input.connect(node);
       node.connect(audio.destination);
       node.onprocessorerror = () => {
-        input.disconnect();
-        input.connect(audio.destination);
+        input.disconnect(node);
+        if (enabled && ribatVoice.allowProbe()) input.connect(audio.destination);
         log("Processor failed · routing restored");
       };
       log("Attached #" + track.id + " " + audio.sampleRate + " Hz · " + audio.state);

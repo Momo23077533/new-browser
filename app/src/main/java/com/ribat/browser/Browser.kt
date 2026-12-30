@@ -42,6 +42,7 @@ import java.net.URL
 import java.time.Instant
 
 class Tab(val profile: Profile, val privateMode: Boolean) {
+    var voiceState by mutableStateOf("waiting")
     var group by mutableStateOf("")
     var preview by mutableStateOf<Bitmap?>(null)
     var title by mutableStateOf("")
@@ -96,6 +97,8 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private val onStartup = catalog.pending.toSet()
     private var startupPass = false
     private lateinit var rules: RuleAssets
+    val voice get() = focus.policy?.voice ?: com.ribat.core.VoiceSettings()
+    val playback = PlaybackOwner(app) { resumed }
     val feeds get() = focus.policy?.feeds ?: FeedSettings()
     var selected by mutableStateOf(profiles.first())
         private set
@@ -317,6 +320,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         tab.pendingLocation = null
         when (val result = decision(tab, url)) {
             is Decision.Block -> {
+                playback.detach(tab)
                 tab.session.stop()
                 tab.replaced = true
                 tab.blocked = result.reason
@@ -341,6 +345,8 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private fun create(profile: Profile, privateMode: Boolean): Tab {
         val tab = Tab(profile, privateMode)
         shield.attach(tab)
+        tab.session.mediaSessionDelegate = playback.delegate(tab)
+        tab.session.settings.setSuspendMediaWhenInactive(false)
         tab.session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 val dy = scrollY - tab.scrollAnchor
@@ -352,6 +358,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         }
         tab.session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                tab.voiceState = "waiting"
                 tab.loading = true
                 tab.progress = 4
                 tab.hidden = false
@@ -458,6 +465,8 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     }
 
     private fun close(tab: Tab) {
+        playback.detach(tab)
+        tab.session.mediaSessionDelegate = null
         shield.detach(tab)
         previews.remove(tab)
         tab.preview = null

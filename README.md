@@ -1,8 +1,8 @@
 # Ribat · رِبَاط
 
-Sprint 4 · 0.4.0 · `com.ribat.browser` · ARM64 · Android 8.0 or later.
+Phase 2 · 0.5.0 · `com.ribat.browser` · ARM64 · Android 8.0 or later.
 
-Ribat includes isolated browsing profiles, a global content policy, shared Focus limits and optional media diagnostics. The Compose interface supports English and Arabic, including mirrored navigation gestures. Verify account isolation and real playback on an ARM64 device before production use.
+Ribat includes isolated browsing profiles, a global content policy, shared Focus limits, optional on-device speech isolation and media diagnostics. The Compose interface supports English and Arabic, including mirrored navigation gestures. Verify account isolation and real playback on an ARM64 device before production use.
 
 ## Build and verify
 
@@ -11,6 +11,7 @@ Use a Linux runner with JDK 21, curl, unzip, Node.js, Python 3, and ANDROID_HOME
 ```sh
 sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
 node tools/check_extension.cjs
+node tools/voice/check.cjs
 bash gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug
 python3 tools/check_apk.py
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -52,9 +53,19 @@ Open Shield & Focus from the start page or the menu, then select Focus. Enter a 
 
 ### Persistence and portable backups
 
-On first run after upgrade, an authenticated schema 1 record is re-sealed as schema 2. The local AES-GCM record binds the edition, type, schema, generation and salt. Storage generations can advance without changing the rule revision. A write stages a new generation under a distinct key, syncs the file and directory, then decrypts it before creating a separate Keystore commit marker. The highest commit marker sets the rollback floor. Restart discards uncommitted slots. An unreadable committed generation fails closed. An interrupted legacy single-file rotation can recover the authenticated file with its own key when there is only one newer alias. Legacy records lack an independent commit marker, so a staged successor and an interrupted legacy cleanup cannot always be distinguished. The first successful new-format write retires the legacy file and keys. Deleting application data, reinstalling, root access and modified builds are outside the local lock boundary.
+On first run after upgrade, authenticated schema 1 and 2 records are re-sealed as schema 3 with isolation initially off. The local AES-GCM record binds the edition, type, schema, generation and salt. Storage generations can advance without changing the rule revision. A write stages a new generation under a distinct key, syncs the file and directory, then decrypts it before creating a separate Keystore commit marker. The highest commit marker sets the rollback floor. Restart discards uncommitted slots. An unreadable committed generation fails closed. An interrupted legacy single-file rotation can recover the authenticated file with its own key when there is only one newer alias. Legacy records lack an independent commit marker, so a staged successor and an interrupted legacy cleanup cannot always be distinguished. The first successful new-format write retires the legacy file and keys. Deleting application data, reinstalling, root access and modified builds are outside the local lock boundary.
 
 Focus → Export opens the system document picker. Use a unique passphrase of at least 12 characters. The portable file uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a fresh 128-bit salt, then AES-256-GCM with a separate backup domain. Import uses the same picker and passphrase. It restores rules, feed settings, lock and usage under a new local generation. It never imports a trusted clock anchor or replaces the device's generation floor. No credentials, browsing data, context IDs or device keys are exported. Anyone with the passphrase and file can read its contents. The backup cannot recover a forgotten passphrase.
+
+## Voice only
+
+Open Browser settings → Music isolation to download the 7.98 MB pack and choose mono or stereo. The overflow sheet also offers a quick toggle. The default is Off with mono selected. Voice only is global, including private tabs. Enabling it during a time lock also locks it on until verified expiry. Earlier backups cannot switch it off. The pack is cached in extension-private IndexedDB. A missing or damaged pack leaves managed media muted until a verified download succeeds.
+
+- **Build.** The first build uses Python and curl to cache one pinned npm archive in the Gradle user home. The build verifies and strips its checkpoint before packaging. Runtime download fetches only the pinned upstream data, with no credentials or referrer. The signed APK supplies the executable. See [notices and hashes](THIRD_PARTY_NOTICES.md).
+- **Processing.** A document-start content script holds HTML audio and video while policy or processing is unavailable. An AudioContext requests 48 kHz, leaving source-rate conversion to the engine. An unsupported rate fails closed. A worklet averages stereo input before inference in mono mode. Stereo maintains two independent chains and a shared gate. MessagePort and extension ports send bounded 480-sample blocks to one extension worker. One player at a time owns the pipeline. The worker runs DeepFilterNet3, RNNoise, and a three-frame lookahead gate with hold and gain ramps. It never writes PCM to storage. The processor has a five-frame output reserve, at most twelve outstanding requests, and no shared memory or pthread requirement.
+- **Behavior.** Switching players, seeking, rate and source changes, video resize and history navigation invalidate the previous processing epoch. Cold starts and resets can mute the start of a word. No video delay compensation is applied. Audio lag includes model delay, the render reserve and device I/O. The tab status distinguishes preparation, filtering, missing packs, protected streams, silent or unreadable inputs and failures. CORS silence and genuine digital silence can look identical. The normal diagnostic tap is disabled during isolation. The filter never grants cross-origin read access.
+- **Scope.** Speech enhancement and VAD are imperfect. Singing, dialogue over loud music and unusual instruments can pass or be clipped. The fail-closed graph covers media elements acquired by the extension. It is not OS-wide audio interception. Independent page Web Audio graphs, detached players, inaccessible frames, pre-injection playback and extension failures require device testing and can evade DOM capture. Background playback requires an eligible foreground start and active media session. Android may suspend a site or deny audio focus. Private sessions omit page metadata from the transport.
+- **Benchmark.** Run `bash gradlew :app:prepareVoice`, then `python3 tools/voice/bench.py` with Node 24, Python, NumPy, SciPy, curl and FFmpeg with flite. This optional run downloads the hash-pinned model and two attributed speech excerpts to a temporary folder. The test runs the actual WASM pair, including worker restart and corruption checks. It reports per-frame CPU timings, delay-aligned speech correlation, scale-invariant SDR and the projection onto the original instrumental signal. The displayed dB floor is −160. Projection is a diagnostic, not a perceptual score. Use the separate lifecycle suite for mocked browser events.
 
 ## Device verification
 
@@ -70,6 +81,8 @@ Focus → Export opens the system document picker. Use a unique passphrase of at
 9. Export before locking, confirm a short UTC lock, then try importing that earlier backup. Verify rejection, tightening, disabling controls, clock rollback, offline reboot and recovery after consensus. Test a separate portable restore on a clean install. Verify profile cleanup after a second startup and test blocked external file responses.
 
 10. With private permission granted, try a blocked route and an allowed route in a private tab. Close it and check ordinary history, thumbnails and Focus usage. Repeat in a second profile. Check Arabic and English, portrait and landscape, keyboard placement, scroll reveal, find, desktop mode and back navigation.
+
+11. Enable Voice only without the pack, then download it and replay offline. Exercise a controlled same-origin source, cross-origin source without CORS, protected playback, normal search and streaming, transitions, quality changes and screen lock. Check for any audible raw burst. Validate foreground notification play, pause and stop, media focus loss, private metadata, and gate latency on low-end ARM64 hardware. An unhandled audio path or repeatable raw burst blocks a production claim of universal isolation.
 
 ### Optional controlled response experiment
 

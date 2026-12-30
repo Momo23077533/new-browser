@@ -29,6 +29,14 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
     private var onSynchronized: () -> Unit = {}
     private var worker: WebExtension.Port? = null
     private val documents = mutableMapOf<Tab, WebExtension.Port>()
+    var pack by mutableStateOf("checking")
+        private set
+
+    fun download() {
+        if (!ready || pack !in listOf("missing", "invalid")) return
+        worker?.let { send(it, download = true) }
+    }
+
     var revision by mutableLongStateOf(0L)
         private set
     var backgroundAck by mutableLongStateOf(0L)
@@ -93,6 +101,10 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
 
     fun advance(next: PolicySnapshot) {
         require(next.revision > revision)
+        if (next.voice.enabled) {
+            diagnostics = false
+            experiment = false
+        }
         snapshot = next
         revision = next.revision
         broadcast()
@@ -117,12 +129,14 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         }
     }
 
-    private fun send(port: WebExtension.Port) {
+    private fun send(port: WebExtension.Port, download: Boolean = false) {
         val flags = snapshot.feeds
         val state = JSONObject().put("ruleRevision", revision)
             .put("feeds", JSONObject().put("shorts", flags.shorts)
                 .put("reels", flags.reels).put("tiktok", flags.tiktok))
-            .put("diagnostics", diagnostics).put("experiment", experiment)
+            .put("voice", JSONObject().put("enabled", snapshot.voice.enabled)
+                .put("stereo", snapshot.voice.stereo).put("download", download))
+            .put("diagnostics", diagnostics && !snapshot.voice.enabled).put("experiment", experiment)
         if (port === worker) {
             val blocked = JSONArray()
             for ((rule, reason) in restrictions) {
@@ -167,6 +181,7 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
                 backgroundAck = 0
             } else if (tab != null && documents[tab] === port) {
                 documents.remove(tab)
+                tab.voiceState = "failed"
                 tab.ack = 0
             }
         }
@@ -182,6 +197,8 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
                     status = "Active"
                     if (first) onSynchronized()
                 } else tab.ack = revision
+                "pack" -> if (tab == null) pack = payload.optString("value")
+                "voice" -> if (tab != null) tab.voiceState = payload.optString("value")
                 "metric" -> if (diagnostics) {
                     val text = payload.optString("value").take(140).filter { !it.isISOControl() }
                     if (tab == null) event(text) else tab.log(text)

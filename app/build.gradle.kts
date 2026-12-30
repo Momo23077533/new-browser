@@ -11,10 +11,11 @@ android {
         applicationId = "com.ribat.browser"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         ndk { abiFilters += "arm64-v8a" }
     }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/voice/assets").get().asFile)
     buildFeatures { compose = true }
     packaging { jniLibs.useLegacyPackaging = true }
     buildTypes {
@@ -38,3 +39,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
+
+val prepareVoice by tasks.registering(Exec::class) {
+    inputs.files(rootProject.file("tools/voice/prepare.py"), rootProject.file("tools/voice/rn.wasm.b64"))
+    outputs.dir(layout.buildDirectory.dir("generated/voice/assets"))
+    commandLine("python3", rootProject.file("tools/voice/prepare.py"))
+}
+tasks.named("preBuild") { dependsOn(prepareVoice) }

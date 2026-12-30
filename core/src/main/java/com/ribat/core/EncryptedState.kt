@@ -38,7 +38,7 @@ class GcmStateCodec(
 
     private fun bind(cipher: Cipher, header: ByteArray, salt: ByteArray) {
         cipher.updateAAD(edition.saltDomain.toByteArray())
-        if (ByteBuffer.wrap(header).int == 2) {
+        if (ByteBuffer.wrap(header).int >= 2) {
             cipher.updateAAD(("ribat.policy." + type.name).toByteArray())
         } else require(type == RecordType.DEVICE)
         cipher.updateAAD(header)
@@ -62,7 +62,7 @@ class GcmStateCodec(
             out.writeInt(policy.terms.size)
             policy.terms.forEach(out::writeUTF)
             out.writeByte(policy.feeds.bits())
-            if (policy.schemaVersion == 2) {
+            if (policy.schemaVersion in 2..3) {
                 out.writeLong(policy.revision)
                 out.writeLong(policy.focus.untilUtcMs)
                 out.writeLong(policy.focus.verifiedFloor)
@@ -82,6 +82,10 @@ class GcmStateCodec(
                     out.writeLong(usage.day)
                     out.writeLong(usage.millis)
                 }
+                if (policy.schemaVersion >= 3) {
+                    out.writeBoolean(policy.voice.enabled)
+                    out.writeBoolean(policy.voice.stereo)
+                }
             }
         }
         require(stream.size() <= 1_048_576)
@@ -93,7 +97,7 @@ class GcmStateCodec(
         val input = ByteBuffer.wrap(encoded)
         val schema = input.int
         val generation = input.long
-        require(schema in 1..2 && generation >= highWater)
+        require(schema in 1..3 && generation >= highWater)
         val salt = ByteArray(16).also { input.get(it) }
         val nonce = ByteArray(12).also { input.get(it) }
         val cipher = cipher()
@@ -120,8 +124,10 @@ class GcmStateCodec(
                 }
                 FocusState(entries, usage, until, floor)
             }
+            fun flag() = data.readUnsignedByte().also { require(it in 0..1) } == 1
+            val voice = if (schema >= 3) VoiceSettings(flag(), flag()) else VoiceSettings()
             require(data.available() == 0)
-            PolicySnapshot.restore(revision, schema, rules, terms, feeds, focus, generation)
+            PolicySnapshot.restore(revision, schema, rules, terms, feeds, focus, generation, voice)
         }
     }
 }
@@ -141,7 +147,7 @@ class PortableBackup(private val edition: Edition) {
     }
 
     fun export(policy: PolicySnapshot, password: CharArray): ByteArray {
-        require(policy.schemaVersion == 2)
+        require(policy.schemaVersion in 2..3)
         val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         return magic + salt + codec(password, salt).seal(policy, 0)
     }

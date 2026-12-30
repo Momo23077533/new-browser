@@ -20,7 +20,7 @@ class BackupTest {
         val old = PolicySnapshot.restore(7, 1, listOf(SiteRule("*.site.test")), listOf("Test"),
             FeedSettings(shorts = false))
         val upgraded = codec.open(codec.seal(old, 6), 7).next()
-        assertEquals(2, upgraded.schemaVersion)
+        assertEquals(3, upgraded.schemaVersion)
         assertEquals(8L, upgraded.generation)
         assertEquals(old.feeds, upgraded.feeds)
         assertEquals(old.rules, upgraded.rules)
