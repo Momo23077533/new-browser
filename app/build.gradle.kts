@@ -11,8 +11,8 @@ android {
         applicationId = "com.ribat.browser"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/voice/assets").get().asFile)
@@ -22,7 +22,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "vision.pro")
         }
     }
     compileOptions {
@@ -33,6 +33,7 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(project(":core"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
     implementation(platform("androidx.compose:compose-bom:2026.02.01"))
     implementation("androidx.compose.material3:material3")

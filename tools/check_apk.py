@@ -1,4 +1,6 @@
 """Verify packaged ARM64 native objects, APK layout and the merged Android manifest."""
+import base64
+import zlib
 import hashlib
 import os
 from pathlib import Path
@@ -50,7 +52,25 @@ def verify(variant):
         subprocess.run([SDK / "apksigner", "verify", "--verbose", apk], check=True)
     with zipfile.ZipFile(apk) as archive:
         natives = [f for f in archive.infolist() if f.filename.startswith("lib/") and f.filename.endswith(".so")]
-        check(len(natives) == 16, f"Expected 16 ARM64 libraries in this engine build, found {len(natives)}")
+        check(len(natives) == 18, f"Expected 16 engine libraries and 2 inference libraries, found {len(natives)}")
+        for name in ("libonnxruntime.so", "libonnxruntime4j_jni.so"):
+            check(any(f.filename.endswith("/"+name) for f in natives), f"Missing runtime {name}")
+        check(not any(n.endswith((".weights",".safetensors",".onnx")) for n in archive.namelist()),
+              "Unexpected vision model data in base APK")
+        for n in archive.namelist():
+            if n.endswith(".dex"):
+                code = archive.read(n)
+                check(b"Lorg/robolectric/" not in code and b"Lorg/junit/" not in code, "Test code in APK")
+        for key, expected in {
+            "person":"aff7a061e1103be14a0f0ee969056b2c4a7dbf8acf5154b1ba7c4669276757fb",
+            "face":"ccfd28716ff2a4f1e683fc007330c865e992c205e8e61f8104a5ffb731c98feb",
+            "gender":"7f8beeeb19c64ec9a83c8bc249317273cae627cf74b0c3af6b8ea0d8bdcef951",
+            "safety":"08cb0fc8b32de2eaf5809efc57359a4b9a615a5ec5eb82ac5886ffad68c0f7c9"
+        }.items():
+            graph = zlib.decompress(base64.b64decode(archive.read(f"assets/vision/{key}.txt")))
+            check(hashlib.sha256(graph).hexdigest() == expected and (key+".weights").encode() in graph,
+                  f"Unexpected vision topology {key}")
+        print("  Verified four external-weight graphs, no model pack or test classes")
         check(any(f.filename.endswith("/libxul.so") for f in natives), "Engine missing")
         for item in natives:
             check(item.filename.startswith("lib/arm64-v8a/"), f"Unexpected ABI {item.filename}")
@@ -63,7 +83,7 @@ def verify(variant):
             asset = archive.getinfo("assets/extensions/ribat_shield/" + name)
             check(hashlib.sha256(archive.read(asset)).hexdigest() == digest, f"Voice runtime mismatch {name}")
             print(f"  Verified {name} compressed size {asset.compress_size:,}")
-        for asset in ("voice-host.js", "voice-worker.js", "voice-worklet.js", "isolation.js", "voice.js",
+        for asset in ("vision.js", "vision.css", "vision-host.js", "voice-host.js", "voice-worker.js", "voice-worklet.js", "isolation.js", "voice.js",
                       "RNNoise-LICENSE.txt", "DeepFilterNet-LICENSE.txt", "manifest.json", "probe.js", "rms.js", "background.js", "fixture.html",
                       "requests.js", "policy.js", "shorts.css", "reels.css", "blocked.html",
                       "blocked.js", "bridge.js"):

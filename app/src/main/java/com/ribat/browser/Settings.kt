@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 package com.ribat.browser
 
+import com.ribat.core.VisionMode
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -102,6 +103,7 @@ fun Protection(browser: Browser, show: (Panel) -> Unit) {
             Entry(Glyph.Focus, tr(R.string.focus), tr(R.string.rule_count, state.rules.size) + " · " +
                 tr(if (state.locked) R.string.locked else R.string.unlocked)) { show(Panel.FOCUS) }
         }
+        VisualPanel(browser)
         Caption(tr(R.string.short_feeds))
         Column(Modifier.fillMaxWidth().frame()) {
             @Composable fun option(id: Int, checked: Boolean, update: (Boolean) -> Unit) {
@@ -225,6 +227,63 @@ internal fun VoiceControls(settings: com.ribat.core.VoiceSettings, pack: String,
                 else -> R.string.pack_check
             }))
             if (pack == "missing" || pack == "invalid") Primary(tr(R.string.pack_get),
+                Modifier.fillMaxWidth(), enabled, action = download)
+        }
+    }
+}
+
+@Composable
+internal fun visualStatus(state: String, pack: String) = tr(when {
+    pack != "ready" -> R.string.vision_required
+    state == "blocked" -> R.string.vision_hidden
+    state == "clear" -> R.string.vision_clear
+    state == "manual" -> R.string.vision_manual
+    else -> R.string.vision_on
+})
+
+@Composable
+fun VisualPanel(browser: Browser, compact: Boolean = false) {
+    val visual = browser.shield.visual
+    VisualControls(browser.vision, visual.state, browser.focus.live.locked,
+        browser.ready && !browser.busy && !browser.focus.transferring, compact,
+        browser.focus::vision, visual::download)
+}
+
+@Composable
+internal fun VisualControls(mode: VisionMode, pack: String, locked: Boolean, enabled: Boolean,
+                            compact: Boolean, change: (VisionMode) -> Unit, download: () -> Unit) {
+    val active = mode != VisionMode.OFF
+    val toggle = enabled && !(locked && active)
+    val levels = listOf(R.string.vision_low, R.string.vision_medium, R.string.vision_high)
+    Column(Modifier.fillMaxWidth().frame().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth().tap(toggle) {
+            change(if (active) VisionMode.OFF else VisionMode.BALANCED)
+        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconMark(if (locked && active) Glyph.Lock else Glyph.Shield, if (active) accent else ink)
+            Column(Modifier.weight(1f)) {
+                Text(tr(R.string.vision_title), fontWeight = FontWeight.Bold)
+                Caption(tr(if (active) levels[mode.code - 1] else R.string.voice_off))
+            }
+            Switch(active, null, enabled = toggle)
+        }
+        if (locked && active) Caption(tr(R.string.voice_locked))
+        if (!compact) {
+            Text(tr(R.string.vision_hint), style = labelStyle, color = muted)
+            Options(levels, mode.code - 1) {
+                val next = VisionMode.decode(it + 1)
+                if (enabled && (!locked || next.code >= mode.code)) change(next)
+            }
+            Text(tr(R.string.vision_privacy), style = labelStyle, color = muted)
+        }
+        if (!compact || active) {
+            Caption(tr(when (pack) {
+                "ready" -> R.string.vision_ready
+                "missing" -> R.string.vision_required
+                "downloading" -> R.string.pack_fetch
+                "invalid" -> R.string.pack_error
+                else -> R.string.vision_check
+            }))
+            if (pack == "missing" || pack == "invalid") Primary(tr(R.string.vision_get),
                 Modifier.fillMaxWidth(), enabled, action = download)
         }
     }

@@ -42,6 +42,7 @@ import java.net.URL
 import java.time.Instant
 
 class Tab(val profile: Profile, val privateMode: Boolean) {
+    var visualState by mutableStateOf("waiting")
     var voiceState by mutableStateOf("waiting")
     var group by mutableStateOf("")
     var preview by mutableStateOf<Bitmap?>(null)
@@ -97,6 +98,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private val onStartup = catalog.pending.toSet()
     private var startupPass = false
     private lateinit var rules: RuleAssets
+    val vision get() = focus.policy?.vision ?: com.ribat.core.VisionMode.OFF
     val voice get() = focus.policy?.voice ?: com.ribat.core.VoiceSettings()
     val playback = PlaybackOwner(app) { resumed }
     val feeds get() = focus.policy?.feeds ?: FeedSettings()
@@ -110,15 +112,16 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
     private val previews = ArrayDeque<Tab>()
 
     fun preview(tab: Tab, bitmap: Bitmap) {
-        if (tab.privateMode || tab !in tab.profile.tabs || tab.home || tab.blocked != null || tab.retryUrl != null) return
+        if (vision.code > 0 || tab.privateMode || tab !in tab.profile.tabs || tab.home || tab.blocked != null || tab.retryUrl != null) return
         previews.remove(tab)
         previews.addLast(tab)
         tab.preview = bitmap
         while (previews.size > 12) previews.removeFirst().preview = null
     }
-    val shield = Shield(runtime) { text -> active?.log(text) }
+    val shield = Shield(runtime, app, scope) { text -> active?.log(text) }
     val focus = FocusController.acquire(app, scope, verified::now) { next ->
         shield.restrict(next.focus, verified.now())
+        if (next.vision.code > 0) previews.forEach { it.preview = null }
         shield.advance(next)
     }
     val persistence get() = focus.status
@@ -358,6 +361,7 @@ class Browser(private val app: Application, private val runtime: GeckoRuntime) {
         }
         tab.session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                tab.visualState = "waiting"
                 tab.voiceState = "waiting"
                 tab.loading = true
                 tab.progress = 4

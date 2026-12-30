@@ -37,6 +37,7 @@
   });
 
   ribatVoice.reporter(bridge);
+  if (typeof ribatVisual !== "undefined") ribatVisual.reporter(bridge);
   function log(text) {
     if (!enabled) return;
     if (performance.now() >= resetAt) {

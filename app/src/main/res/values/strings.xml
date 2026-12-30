@@ -203,4 +203,18 @@
     <string name="voice_missing">Muted · pack required</string>
     <string name="voice_warm">Muted · preparing</string>
     <string name="voice_probe">Turn off Voice only to use audio diagnostics.</string>
+    <string name="vision_title">Visual Shield</string>
+    <string name="vision_low">Lenient</string>
+    <string name="vision_medium">Balanced</string>
+    <string name="vision_high">Strict</string>
+    <string name="vision_hint">Mask explicit imagery and faces estimated as female. Strict also masks uncertain figures. Estimates can be wrong.</string>
+    <string name="vision_privacy">Analysis stays on this device. Video shows checked frames. With the pack ready and Focus unlocked, hold an image to reveal or hide it.</string>
+    <string name="vision_ready">Vision pack verified · offline ready</string>
+    <string name="vision_get">Download vision pack · 29.3 MB</string>
+    <string name="vision_required">Masked · pack required</string>
+    <string name="vision_check">Checking vision pack…</string>
+    <string name="vision_on">Visual Shield on</string>
+    <string name="vision_hidden">Media masked</string>
+    <string name="vision_manual">Image revealed</string>
+    <string name="vision_clear">Media checked</string>
 </resources>

@@ -203,4 +203,18 @@
     <string name="voice_missing">مكتوم · الحزمة مطلوبة</string>
     <string name="voice_warm">مكتوم · تجهيز</string>
     <string name="voice_probe">أوقف وضع الصوت البشري فقط لتشغيل تشخيص الصوت.</string>
+    <string name="vision_title">الدرع المرئي</string>
+    <string name="vision_low">مرن</string>
+    <string name="vision_medium">متوازن</string>
+    <string name="vision_high">صارم</string>
+    <string name="vision_hint">إخفاء الصور الصريحة والوجوه المقدّرة كأنثوية. يخفي الوضع الصارم الأشخاص غير المؤكدين أيضًا. قد يخطئ التقدير.</string>
+    <string name="vision_privacy">يجري التحليل على جهازك. يُعرض الفيديو بلقطات مفحوصة. بعد تجهيز الحزمة وفك قفل التركيز، اضغط مطولًا على الصورة لإظهارها أو إخفائها.</string>
+    <string name="vision_ready">تم التحقق من حزمة الرؤية · جاهزة دون اتصال</string>
+    <string name="vision_get">تنزيل حزمة الرؤية · ٢٩٫٣ م.ب.</string>
+    <string name="vision_required">محجوب · الحزمة مطلوبة</string>
+    <string name="vision_check">جارٍ فحص حزمة الرؤية…</string>
+    <string name="vision_on">الدرع المرئي مفعّل</string>
+    <string name="vision_hidden">وسائط محجوبة</string>
+    <string name="vision_manual">صورة مكشوفة</string>
+    <string name="vision_clear">وسائط مفحوصة</string>
 </resources>

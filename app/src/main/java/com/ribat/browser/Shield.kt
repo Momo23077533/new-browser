@@ -20,7 +20,8 @@ class RuleAssets(val lines: List<String>, val terms: List<String>) {
     val engine = ContentPolicy(lines, terms)
 }
 
-class Shield(private val runtime: GeckoRuntime, private val event: (String) -> Unit) {
+class Shield(private val runtime: GeckoRuntime, app: android.app.Application,
+             scope: kotlinx.coroutines.CoroutineScope, private val event: (String) -> Unit) {
     private val nativeApp = "ribat_shield"
     private val extensionId = "shield@ribat.browser"
     private var extension: WebExtension? = null
@@ -31,6 +32,8 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
     private val documents = mutableMapOf<Tab, WebExtension.Port>()
     var pack by mutableStateOf("checking")
         private set
+
+    internal val visual = VisualShield(app, scope) { worker?.let(::send) }
 
     fun download() {
         if (!ready || pack !in listOf("missing", "invalid")) return
@@ -105,6 +108,7 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
             diagnostics = false
             experiment = false
         }
+        if (next.vision != snapshot.vision) visual.switchMode(next.vision)
         snapshot = next
         revision = next.revision
         broadcast()
@@ -134,6 +138,8 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
         val state = JSONObject().put("ruleRevision", revision)
             .put("feeds", JSONObject().put("shorts", flags.shorts)
                 .put("reels", flags.reels).put("tiktok", flags.tiktok))
+            .put("vision", JSONObject().put("mode", snapshot.vision.code)
+                .put("locked", snapshot.focus.locked).put("pack", visual.state))
             .put("voice", JSONObject().put("enabled", snapshot.voice.enabled)
                 .put("stereo", snapshot.voice.stereo).put("download", download))
             .put("diagnostics", diagnostics && !snapshot.voice.enabled).put("experiment", experiment)
@@ -197,6 +203,20 @@ class Shield(private val runtime: GeckoRuntime, private val event: (String) -> U
                     status = "Active"
                     if (first) onSynchronized()
                 } else tab.ack = revision
+                "visualState" -> if (tab != null) tab.visualState = payload.optString("value")
+                "scan" -> if (tab == null) {
+                    val request = payload.optJSONObject("value") ?: return
+                    val id = request.optLong("id")
+                    val expected = revision
+                    visual.scan(snapshot.vision, request.optString("jpeg")) { safe ->
+                        if (worker === port && revision == expected) {
+                            runCatching {
+                                port.postMessage(JSONObject().put("scan", id).put("safe", safe)
+                                    .put("ruleRevision", expected))
+                            }
+                        }
+                    }
+                }
                 "pack" -> if (tab == null) pack = payload.optString("value")
                 "voice" -> if (tab != null) tab.voiceState = payload.optString("value")
                 "metric" -> if (diagnostics) {

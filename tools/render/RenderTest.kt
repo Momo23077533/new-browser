@@ -148,6 +148,22 @@ class RenderTest {
         }
     }
 
+    private fun vision(rtl: Boolean) {
+        capture(if (rtl) "ar-vision" else "vision", rtl = rtl) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                VisualControls(com.ribat.core.VisionMode.BALANCED, "missing", false, true, false, {}, {})
+                VisualControls(com.ribat.core.VisionMode.STRICT, "ready", true, true, true, {}, {})
+                Chrome("https://example.org", false, true, false, false, 2, Modifier, {}, {}, {}, {},
+                    visualStatus("blocked", "ready"))
+            }
+        }
+    }
+
+    @Test fun visualPanel() = vision(false)
+
+    @Test @Config(qualifiers = "ar-rEG-ldrtl-w360dp-h844dp-xhdpi")
+    fun arabicVisualPanel() = vision(true)
+
     @Test fun appearanceDefaultsAndPersistence() {
         val owner = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val initial = Appearance(owner.get())

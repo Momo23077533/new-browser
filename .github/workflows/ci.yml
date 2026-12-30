@@ -45,6 +45,7 @@ jobs:
           set -euo pipefail
           node tools/check_extension.cjs | tee reports/extension.txt
           node tools/voice/check.cjs | tee reports/voice.txt
+          node tools/vision/check.cjs | tee reports/vision.txt
           bash gradlew --no-daemon --console=plain --continue \
             :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :core:lintDebug :app:lintDebug \
             2>&1 | tee reports/build.txt
@@ -55,7 +56,7 @@ jobs:
           python3 tools/check_apk.py | tee reports/apks.txt
           bash gradlew :app:dependencies --configuration releaseRuntimeClasspath > reports/runtime.txt
           grep -F 'com.google.android.gms:play-services-fido:' reports/runtime.txt
-          if grep -F ' FAILED' reports/runtime.txt; then exit 1; fi
+          if grep -E ' FAILED|org\.robolectric|junit:junit' reports/runtime.txt; then exit 1; fi
       - name: Upload verified APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

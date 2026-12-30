@@ -128,6 +128,7 @@ class PolicySnapshot private constructor(
     val focus: FocusState,
     val feeds: FeedSettings,
     val voice: VoiceSettings,
+    val vision: VisionMode,
     rules: Collection<SiteRule>,
     terms: Collection<String>,
 ) : RuleMatcher {
@@ -137,8 +138,9 @@ class PolicySnapshot private constructor(
     val terms: List<String> = Collections.unmodifiableList(terms.map(Terms::normalize).distinct())
 
     init {
-        require(schemaVersion == 3 || voice == VoiceSettings())
-        require(schemaVersion in 1..3 && revision in 1..MAX_REVISION && generation in revision..MAX_REVISION)
+        require(schemaVersion >= 3 || voice == VoiceSettings())
+        require(schemaVersion == 4 || vision == VisionMode.OFF)
+        require(schemaVersion in 1..4 && revision in 1..MAX_REVISION && generation in revision..MAX_REVISION)
         if (schemaVersion == 1) require(generation == revision && !focus.locked && focus.rules.isEmpty() &&
             focus.verifiedFloor == 0L)
         require(this.terms.none { it.isBlank() })
@@ -150,26 +152,30 @@ class PolicySnapshot private constructor(
         feeds: FeedSettings = this.feeds,
         focus: FocusState = this.focus,
         voice: VoiceSettings = this.voice,
+        vision: VisionMode = this.vision,
     ): PolicySnapshot {
         this.focus.validate(focus)
         if (this.focus.locked) {
+            require(vision.code >= this.vision.code)
             require(!this.voice.enabled || voice.enabled)
             require(feeds.bits() and this.feeds.bits() == this.feeds.bits())
             require(rules.containsAll(this.rules) && terms.containsAll(this.terms))
         }
-        return PolicySnapshot(revision + 1, 3, generation + 1, focus, feeds, voice, rules, terms)
+        return PolicySnapshot(revision + 1, 4, generation + 1, focus, feeds, voice, vision, rules, terms)
     }
 
-    /** Accounting does not invalidate the extension canary. */
+    /** Publish a lock expiry to every frame without consuming a second storage generation. */
     fun checkpoint(ledger: FocusState, trustedUtc: Long?): PolicySnapshot {
         require(ledger.rules == focus.rules && ledger.untilUtcMs == focus.untilUtcMs &&
             ledger.verifiedFloor == focus.verifiedFloor)
         focus.validate(ledger)
-        return PolicySnapshot(revision, 3, generation + 1, ledger.verified(trustedUtc), feeds, voice, rules, terms)
+        val verified = ledger.verified(trustedUtc)
+        val nextRevision = if (vision != VisionMode.OFF && focus.locked && !verified.locked) revision + 1 else revision
+        return PolicySnapshot(nextRevision, 4, generation + 1, verified, feeds, voice, vision, rules, terms)
     }
 
     fun importBackup(other: PolicySnapshot): PolicySnapshot {
-        require(other.schemaVersion in 2..3)
+        require(other.schemaVersion in 2..4)
         if (focus.locked) {
             focus.validate(other.focus)
             // A foreign backup cannot claim a newer day to clear local usage.
@@ -184,7 +190,7 @@ class PolicySnapshot private constructor(
         }
         val merged = FocusState(other.focus.rules, spent, other.focus.untilUtcMs,
             maxOf(focus.verifiedFloor, other.focus.verifiedFloor))
-        return next(other.rules, other.terms, other.feeds, merged, other.voice)
+        return next(other.rules, other.terms, other.feeds, merged, other.voice, other.vision)
     }
 
     override fun matches(url: SiteUrl): Boolean {
@@ -213,6 +219,7 @@ class PolicySnapshot private constructor(
             focus: FocusState = FocusState(),
             generation: Long = revision,
             voice: VoiceSettings = VoiceSettings(),
-        ) = PolicySnapshot(revision, schemaVersion, generation, focus, feeds, voice, rules, terms)
+            vision: VisionMode = VisionMode.OFF,
+        ) = PolicySnapshot(revision, schemaVersion, generation, focus, feeds, voice, vision, rules, terms)
     }
 }

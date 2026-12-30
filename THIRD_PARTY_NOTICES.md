@@ -50,3 +50,33 @@ The build verifies the package, WASM and embedded model, then zeroes the model s
 ### Benchmark attribution
 
 Only the optional benchmark fetches [LibriSpeech SLR12](https://www.openslr.org/12/) excerpts via the librosa data collection under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Ashiel Mystery, chapter 2](https://librosa.org/data/audio/5703-47212-0000.txt) is read by Garth Comira. [The Age of Chivalry, chapter 18](https://librosa.org/data/audio/3436-172162-0000.txt) is read by Anders Lankford. The test resamples, trims, scales and mixes these recordings with original synthesized instrumental signals. Additional test speech is generated with FFmpeg's flite filter. The APK contains no benchmark recordings.
+
+## Visual Shield · 0.6.0
+
+### Runtime and conversion
+
+- [ONNX Runtime Android 1.22.0](https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar), Microsoft Corporation, [MIT](https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE). AAR SHA-256 `04a4617a9c797cf49225595e45b5546081cb34c86ac817581141577d3b7dbfe2`. Only the ARM64 libraries and runtime classes ship. The APK includes the [MIT text](app/src/main/assets/vision/ONNX-Runtime-MIT.txt) and [upstream third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt) with whitespace normalized. The desktop 1.22.0 JAR is test-only.
+- [ONNX 1.18.0](https://github.com/onnx/onnx/blob/v1.18.0/LICENSE), Apache-2.0, is an optional developer tool for regenerating topology. [Ribat's generator](tools/vision/graphs.py) translates Intel XML operators and constructs the vision transformer using the tensor layout in the pinned safety file. The changes separate code from data, omit age estimation and move detector decoding and suppression to Kotlin. Signed assets under `assets/vision` contain topology, constants such as reshape dimensions, and external file offsets. No learned tensors are embedded. The uncompressed graph digests are registered in [the APK verifier](tools/check_apk.py).
+- [Intel Open Model Zoo 2022.3 code](https://github.com/openvinotoolkit/open_model_zoo/blob/2022.3.0/LICENSE) and [the license in the Intel model distribution directory](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/LICENSE) are Apache-2.0. Both license files hash to `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`. This selection uses Intel-provided models in that distribution. The license does not generalize to third-party models merely supported by the toolkit.
+- [Marqo's license declaration for the model](https://huggingface.co/Marqo/nsfw-image-detection-384/blob/0c26ec22111b83f106d72a55f611ec35962bcb65/README.md) is Apache-2.0. Its [configuration](https://huggingface.co/Marqo/nsfw-image-detection-384/blob/0c26ec22111b83f106d72a55f611ec35962bcb65/config.json) specifies the two label indices, normalization and input dimensions. The upstream reference implementation uses [timm, Apache-2.0](https://github.com/huggingface/pytorch-image-models/blob/main/LICENSE). Ribat implements its own graph and resampling. The training dataset is proprietary and is neither downloaded nor redistributed. A copy of [Apache-2.0](app/src/main/assets/vision/Apache-2.0.txt) ships in the APK.
+
+### On-demand Vision Pack · exact inputs
+
+| Author and data | License | Bytes | SHA-256 |
+|---|---|---:|---|
+| Intel [face-detection-retail-0004 FP16](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/face-detection-retail-0004/FP16/face-detection-retail-0004.bin) | Apache-2.0 | 1,176,544 | `ae161abd6a462ead7f92522634bbb3cc862675c76bba89f324d7a3262d2fbd10` |
+| Intel [person-detection-retail-0013 FP16](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/person-detection-retail-0013/FP16/person-detection-retail-0013.bin) | Apache-2.0 | 1,445,734 | `4f7b51a97be06dbd6f4171832b3413e56bae3e71b89f60f3579949635ae53534` |
+| Intel [age-gender-recognition-retail-0013 FP16](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/age-gender-recognition-retail-0013/FP16/age-gender-recognition-retail-0013.bin) | Apache-2.0 | 4,276,038 | `59095b3440e09d93e92c5ee79cafeeafc11a3c292a5d6133efe6a34b9d554916` |
+| Marqo [nsfw-image-detection-384, revision 0c26ec2](https://huggingface.co/Marqo/nsfw-image-detection-384/resolve/0c26ec22111b83f106d72a55f611ec35962bcb65/model.safetensors) | Apache-2.0 | 22,404,720 | `6bf2e0f64a1d20169736c2836e3a787b12379fdc08ba87f7d94a7a3d58eeefce` |
+
+Offline graph regeneration also uses the following Intel Apache-2.0 source topologies. Each XML sits next to its corresponding binary.
+
+- [Face](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/face-detection-retail-0004/FP16/face-detection-retail-0004.xml) · `a6639f8d01ebea0b657411c812e88e3f625646fa713b881c7c022686ef18e990`
+- [Person](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/person-detection-retail-0013/FP16/person-detection-retail-0013.xml) · `466744938e810e1154c7094503e67971773c1e0bc60c44fbf946ba77508a2efc`
+- [Appearance](https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/age-gender-recognition-retail-0013/FP16/age-gender-recognition-retail-0013.xml) · `347b51acfce3ddf3d9a1e6e1ccd16a1d130c1fb009c647a35243d0919d18c8d4`
+
+### Exclusions and test data
+
+[InsightFace](https://github.com/deepinsight/insightface#license) limits its pretrained models to noncommercial research under the public grant. [Ultralytics](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) uses AGPL-3.0 for the open-source release. Neither model family was fetched or incorporated.
+
+The optional [benchmark](tools/vision/benchmark.py) records test-only source URLs and checksums. It uses Intel reference portraits and a street scene, the scikit-image grass sample, NASA astronaut Eileen Collins, the White House official portrait by Pete Souza and public-domain paintings by Botticelli, Cabanel, Titian and Manet via Wikimedia Commons. These fixtures and the desktop runtime are excluded from APKs and Git.

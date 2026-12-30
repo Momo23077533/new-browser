@@ -92,8 +92,8 @@ class FocusController private constructor(
         val initial = withContext(Dispatchers.IO) {
             val previous = store.read()
             when {
-                previous == null -> PolicySnapshot.restore(1, 3).also(store::save)
-                previous.schemaVersion < 3 -> previous.next().also(store::save)
+                previous == null -> PolicySnapshot.restore(1, 4).also(store::save)
+                previous.schemaVersion < 4 -> previous.next().also(store::save)
                 else -> previous
             }
         }
@@ -143,6 +143,8 @@ class FocusController private constructor(
             message = app.getString(R.string.rejected)
         }
     }
+
+    fun vision(mode: com.ribat.core.VisionMode) = change { it.next(vision = mode) }
 
     fun voice(enabled: Boolean, stereo: Boolean) = change {
         it.next(voice = com.ribat.core.VoiceSettings(enabled, stereo))

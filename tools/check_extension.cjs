@@ -48,7 +48,7 @@ const flags = mask => ({shorts: !!(mask & 1), reels: !!(mask & 2), tiktok: !!(ma
 assert.equal(new Set(base).size, 705);
 for (const script of manifest.content_scripts) {
   assert.equal(script.run_at, "document_start");
-  for (const file of script.css || []) assert.ok(read(file).includes("display: none"));
+  for (const file of script.css || []) if (file !== "vision.css") assert.ok(read(file).includes("display: none"));
 }
 
 let configure, disconnect, headers, requestHeaders, route, retry;

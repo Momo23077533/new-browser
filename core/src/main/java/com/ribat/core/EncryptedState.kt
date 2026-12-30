@@ -62,7 +62,7 @@ class GcmStateCodec(
             out.writeInt(policy.terms.size)
             policy.terms.forEach(out::writeUTF)
             out.writeByte(policy.feeds.bits())
-            if (policy.schemaVersion in 2..3) {
+            if (policy.schemaVersion in 2..4) {
                 out.writeLong(policy.revision)
                 out.writeLong(policy.focus.untilUtcMs)
                 out.writeLong(policy.focus.verifiedFloor)
@@ -85,6 +85,7 @@ class GcmStateCodec(
                 if (policy.schemaVersion >= 3) {
                     out.writeBoolean(policy.voice.enabled)
                     out.writeBoolean(policy.voice.stereo)
+                    if (policy.schemaVersion >= 4) out.writeByte(policy.vision.code)
                 }
             }
         }
@@ -97,7 +98,7 @@ class GcmStateCodec(
         val input = ByteBuffer.wrap(encoded)
         val schema = input.int
         val generation = input.long
-        require(schema in 1..3 && generation >= highWater)
+        require(schema in 1..4 && generation >= highWater)
         val salt = ByteArray(16).also { input.get(it) }
         val nonce = ByteArray(12).also { input.get(it) }
         val cipher = cipher()
@@ -126,8 +127,9 @@ class GcmStateCodec(
             }
             fun flag() = data.readUnsignedByte().also { require(it in 0..1) } == 1
             val voice = if (schema >= 3) VoiceSettings(flag(), flag()) else VoiceSettings()
+            val vision = if (schema >= 4) VisionMode.decode(data.readUnsignedByte()) else VisionMode.OFF
             require(data.available() == 0)
-            PolicySnapshot.restore(revision, schema, rules, terms, feeds, focus, generation, voice)
+            PolicySnapshot.restore(revision, schema, rules, terms, feeds, focus, generation, voice, vision)
         }
     }
 }
@@ -147,7 +149,7 @@ class PortableBackup(private val edition: Edition) {
     }
 
     fun export(policy: PolicySnapshot, password: CharArray): ByteArray {
-        require(policy.schemaVersion in 2..3)
+        require(policy.schemaVersion in 2..4)
         val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         return magic + salt + codec(password, salt).seal(policy, 0)
     }

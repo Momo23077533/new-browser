@@ -46,7 +46,7 @@ fun PanelScreen(page: Panel, browser: Browser, prefs: Appearance, show: (Panel?)
                 Panel.TABS -> Switcher(browser, show)
                 Panel.PROFILES -> Profiles(browser) { show(null) }
                 Panel.HISTORY, Panel.BOOKMARKS -> Library(browser, page == Panel.BOOKMARKS, open)
-                Panel.SETTINGS -> AppearancePage(prefs, show) { VoicePanel(browser) }
+                Panel.SETTINGS -> AppearancePage(prefs, show) { VisualPanel(browser); VoicePanel(browser) }
                 Panel.FOCUS -> FocusSettings(browser.focus)
                 Panel.SHIELD -> Protection(browser, show)
                 Panel.LAB -> Diagnostics(browser, open) { show(null); browser.fixture() }
@@ -265,6 +265,7 @@ fun MenuSheet(browser: Browser, tab: Tab, info: Boolean, show: (Panel?) -> Unit,
                 }
             } else {
                 item {
+                    VisualPanel(browser, compact = true)
                     VoicePanel(browser, compact = true)
                     Spacer(Modifier.height(10.dp))
                     ActionMenu(usable, saved, tab.privateMode, tab.forward && tab.blocked == null,

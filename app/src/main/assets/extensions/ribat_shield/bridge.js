@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
-function ribatBridge(configure, disconnected = () => {}) {
+function ribatBridge(configure, disconnected = () => {}, result = () => {}) {
   let port;
   let revision = 0;
   let retry;
@@ -29,6 +29,10 @@ function ribatBridge(configure, disconnected = () => {}) {
       link.onMessage.addListener(state => {
         if (port !== link || !Number.isSafeInteger(state.ruleRevision) ||
             state.ruleRevision < revision || state.ruleRevision < 1) return;
+        if (Number.isSafeInteger(state.scan)) {
+          if (revision === state.ruleRevision) result(state);
+          return;
+        }
         revision = state.ruleRevision;
         delay = 250;
         configure(state);

@@ -54,7 +54,7 @@ class PolicyTest {
             (original.rules as MutableList).clear()
         }
         assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(0, 1) }
-        assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(1, 4) }
+        assertThrows(IllegalArgumentException::class.java) { PolicySnapshot.restore(1, 5) }
         assertThrows(IllegalArgumentException::class.java) {
             PolicySnapshot.restore(PolicySnapshot.MAX_REVISION, 1).next()
         }

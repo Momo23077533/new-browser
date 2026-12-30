@@ -13,7 +13,7 @@ class VoicePolicyTest {
 
     @Test fun legacyKeepsExistingLockAndDefaultsToOff() {
         val migrated = codec.open(codec.seal(old, 3), 4).next()
-        assertEquals(3, migrated.schemaVersion)
+        assertEquals(4, migrated.schemaVersion)
         assertEquals(VoiceSettings(), migrated.voice)
         assertEquals(90000L, migrated.focus.untilUtcMs)
         assertEquals(1200L, migrated.focus.verifiedFloor)

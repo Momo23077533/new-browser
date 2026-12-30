@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Installed by the manifest before script, policy, decode or layout callbacks. */
+:root:not([data-ribat-visual-off]) :is(img,video,canvas,svg,object,embed),
+:root:not([data-ribat-visual-off]):is(svg,img,video,canvas) {
+  opacity: 0 !important;
+  filter: opacity(0) !important;
+  transition: none !important;
+}
+:root:not([data-ribat-visual-off]),
+:root:not([data-ribat-visual-off]) *,
+:root:not([data-ribat-visual-off]) *::before,
+:root:not([data-ribat-visual-off]) *::after {
+  background-size: 0 0 !important;
+  background-repeat: no-repeat !important;
+  border-image-source: none !important;
+  list-style-image: none !important;
+}
+:root:not([data-ribat-visual-off]) :is(iframe,frame):is([src^="blob:" i],[src^="data:" i],[srcdoc]):not([data-ribat-framed]) {
+  opacity: 0 !important;
+  filter: opacity(0) !important;
+}
+:root:not([data-ribat-visual-off]) [data-ribat-background] {
+  isolation: isolate !important;
+}

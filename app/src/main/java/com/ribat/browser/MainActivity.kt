@@ -181,7 +181,10 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
                 else -> Chrome(tab.retryUrl ?: tab.address, tab.privateMode, tab.secure && tab.retryUrl == null,
                     tab.loading, tab.blocked != null, count, gestures, { editing = true }, ::show,
                     { tab.session.stop() }, browser::reload,
-                    if (browser.voice.enabled) voiceStatus(tab.voiceState, browser.shield.pack) else null)
+                    listOfNotNull(
+                        if (browser.vision.code > 0) visualStatus(tab.visualState, browser.shield.visual.state) else null,
+                        if (browser.voice.enabled) voiceStatus(tab.voiceState, browser.shield.pack) else null
+                    ).joinToString(" · ").ifEmpty { null })
             }
         }
     }
