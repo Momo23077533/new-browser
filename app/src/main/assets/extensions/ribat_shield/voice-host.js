@@ -79,19 +79,20 @@ const ribatHost = (() => {
   function fail() {
     const previous = owner;
     shutdown();
-    previous?.postMessage({fault: true});
+    previous?.postMessage({fault: true, token});
   }
-  function reset() {
-    worker.postMessage({reset: true, epoch, channels: settings.stereo ? 2 : 1});
+  function reset(loopEpoch) {
+    worker.postMessage({reset: true, epoch, loopEpoch, channels: settings.stereo ? 2 : 1});
   }
-  function acquire(port) {
-    if (!settings?.enabled || !pack) return port.postMessage({fault: true});
-    if (owner && owner !== port) owner.postMessage({fault: true});
+  function acquire(port, nextToken, loopEpoch) {
+    if (!settings?.enabled || !pack) return port.postMessage({fault: true, token: nextToken});
+    if (owner && owner !== port) owner.postMessage({replaced: true, token});
+    token = nextToken;
     owner = port;
     epoch++;
     clearTimeout(timer);
-    timer = setTimeout(fail, 20000);
-    if (loaded) return reset();
+    timer = setTimeout(fail, 45000);
+    if (loaded) return reset(loopEpoch);
     if (worker) return;
     const instance = worker = new Worker(browser.runtime.getURL("voice-worker.js"));
     instance.onerror = instance.onmessageerror = () => { if (worker === instance) fail(); };
@@ -118,7 +119,7 @@ const ribatHost = (() => {
     });
     port.onMessage.addListener(data => {
       try {
-        if (data.start) { token = data.token; acquire(port); }
+        if (data.start) acquire(port, data.token, data.loopEpoch);
         else if (port === owner && data.stop) {
           owner = null;
           epoch++;

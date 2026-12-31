@@ -6,6 +6,7 @@ const ribatVoice = (() => {
   const sources = new WeakMap(), holds = new Map(), encrypted = new WeakSet();
   let config, pack, link, audio, moduleReady, active, node, epoch, timer, token = 0, report;
   let last = "";
+  const loopEpochs = new WeakMap();
   const media = () => document.querySelectorAll("audio,video");
   function status(next) {
     if (last !== next) report?.(next, "voice");
@@ -14,6 +15,14 @@ const ribatVoice = (() => {
   function context() {
     if (!audio) audio = new AudioContext({sampleRate: 48000, latencyHint: "interactive"});
     return audio;
+  }
+  function resume(ctx) {
+    const attempt = token;
+    ctx.resume().catch(error => {
+      if (attempt !== token || !config?.enabled) return;
+      if (error.name === "NotAllowedError") status("waiting");
+      else stop("failed");
+    });
   }
   function source(element) {
     let input = sources.get(element);
@@ -70,19 +79,25 @@ const ribatVoice = (() => {
     }
     if (!config || el.paused || el.seeking || !el.isConnected || !link) return;
     if (el === active) return;
-    stop();
+    if (active) stop();
     if (pack !== "ready") return status("missing");
     active = el;
     status("warming");
     try {
       const ctx = context();
       if (!ctx.audioWorklet || ctx.sampleRate !== 48000) throw Error("Format");
-      ctx.resume().catch(() => { if (active === el) stop("failed"); });
+      const attempt = token;
+      resume(ctx);
       source(el).disconnect();
       moduleReady ??= ctx.audioWorklet.addModule(browser.runtime.getURL("voice-worklet.js"));
-      moduleReady.catch(() => { moduleReady = null; if (active === el) stop("failed"); });
-      timer = setTimeout(() => stop("failed"), 22000);
-      send({start:true, token});
+      moduleReady.catch(() => {
+        moduleReady = null;
+        if (attempt === token && active === el) stop("failed");
+      });
+      timer = setTimeout(() => { if (attempt === token) stop("failed"); }, 50000);
+      const loopEpoch = loopEpochs.get(el);
+      loopEpochs.delete(el);
+      send({start:true, token, loopEpoch});
     } catch { stop("failed"); }
   }
   async function attach(data) {
@@ -102,16 +117,16 @@ const ribatVoice = (() => {
         if (node !== next) return;
         if (protect(el)) return stop("protected");
         if (input.fault) return stop("failed");
-        if (input.silent) return status("unreadable");
-        if (input.audible) return status("filtered");
+        if (input.state) return status(input.state);
         if (input.pcm) send(input);
       };
       source(el).connect(next);
       next.connect(audio.destination);
       release(el);
       clearTimeout(timer);
-      timer = setTimeout(() => { if (node === next) stop("failed"); }, 3500);
-    } catch { if (active === el) stop("failed"); }
+      // A suspended context cannot produce callbacks. Retry from the next trusted gesture.
+      if (audio.state === "suspended") status("waiting");
+    } catch { if (active === el && data.token === token) stop("failed"); }
   }
   function configure(next, availability) {
     if (next && config && next.enabled === config.enabled && next.stereo === config.stereo &&
@@ -145,10 +160,10 @@ const ribatVoice = (() => {
         if (port !== link) return;
         if (data.hold) configure(null);
         else if (data.config) configure(data.config, data.pack);
-        else if (data.fault) stop("failed");
+        else if ((data.fault || data.replaced) && data.token === token)
+          close(data.replaced ? "waiting" : "failed");
         else if (data.ready) attach(data);
         else if (node && data.epoch === epoch && data.pcm) {
-          if (timer) { clearTimeout(timer); timer = null; status("filtered"); }
           node.port.postMessage(data);
         }
       });
@@ -166,13 +181,16 @@ const ribatVoice = (() => {
     document.addEventListener(name, ({target: el}) => {
       if (!(el instanceof HTMLMediaElement)) return;
       if (name === "emptied") encrypted.delete(el);
+      if (name === "seeking" && el === active && el.loop && el.currentTime < .25 && node)
+        loopEpochs.set(el, epoch);
+      else if (!["playing","seeked","volumechange"].includes(name)) loopEpochs.delete(el);
       if (name === "encrypted") encrypted.add(el);
       if (config?.enabled === false) return;
       if (name === "volumechange") {
         if (holds.has(el) && !el.muted) el.muted = true;
         return;
       }
-      if (el === active && !["play","playing","loadedmetadata"].includes(name))
+      if (el === active && !["play","playing","loadedmetadata","seeked"].includes(name))
         stop(name === "encrypted" ? "protected" : "waiting");
       if (!["pause","ended","emptied","seeking","error","loadstart"].includes(name)) arm(el);
       else hold(el);
@@ -189,9 +207,13 @@ const ribatVoice = (() => {
   });
   observer.observe(document, {childList:true,subtree:true});
   for (const el of media()) hold(el);
-  for (const name of ["pointerdown","keydown","touchend"]) document.addEventListener(name, () => {
-    if (!config?.enabled) return;
-    if (audio?.state === "suspended") audio.resume().catch(() => stop("failed"));
+  for (const name of ["pointerdown","keydown","touchend","click"]) document.addEventListener(name, event => {
+    if (!config?.enabled || !event.isTrusted || pack !== "ready") return;
+    try {
+      // On touch devices the later play event can fall outside user activation.
+      if (!audio && media().length) context();
+      if (audio?.state === "suspended") resume(audio);
+    } catch { return stop("failed"); }
     if (!active) for (const el of media()) if (!el.paused) arm(el);
   }, true);
   window.addEventListener("pagehide", () => stop("waiting"));

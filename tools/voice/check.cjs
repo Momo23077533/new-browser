@@ -15,7 +15,7 @@ let Processor;
 vm.runInNewContext(read("voice-worklet.js"), {
   sampleRate:48000, SharedArrayBuffer:undefined,
   AudioWorkletProcessor:class {
-    port = {sent:[],postMessage(value) { this.sent.push(structuredClone(value)); }};
+    port = {sent:[],postMessage(value, transfer) { this.sent.push(structuredClone(value, {transfer})); }};
   },
   registerProcessor(name, cls) { assert.equal(name,"ribat-voice"); Processor = cls; }
 });
@@ -37,26 +37,65 @@ const packet = stereo.port.sent[0];
 assert.equal(packet.pcm.length,960);
 assert.ok(packet.pcm.slice(0,480).every(n=>n===.75));
 assert.ok(packet.pcm.slice(480).every(n=>n===.25));
-for (let i=0;i<5;i++) {
+const reply = (work, sample=.125) =>
+  work.port.onmessage({data:{epoch:2,pcm:new Float32Array(480*work.channels).fill(sample)}});
+const gap = work => {
+  const output = [new Float32Array(128).fill(1)];
+  assert.equal(work.process([[]], [output]), true);
+  assert.ok(quiet(output));
+};
+for (let i=0;i<8;i++) {
   if (i) assert.ok(quiet(step(stereo,480)));
   stereo.port.onmessage({data:{epoch:1,pcm:packet.pcm}});
   assert.equal(stereo.pending,1);
-  const pcm = new Float32Array(960).fill(.125);
-  stereo.port.onmessage({data:{epoch:2,pcm}});
+  reply(stereo);
 }
 assert.ok(step(stereo).every(b=>b.every(n=>n===.125)));
-for (let i=0;i<30;i++) step(stereo);
-assert.ok(!stereo.active && quiet(step(stereo)));
+for (let i=0;i<60;i++) step(stereo);
+assert.ok(stereo.active && !stereo.primed && quiet(step(stereo)));
+assert.equal(stereo.state,"warming");
+while (stereo.pending) reply(stereo);
+assert.ok(step(stereo).every(b=>b.every(n=>n===.125)));
+
+// Initial MSE gap, burst of 200 ms without replies, then a long ad handoff.
+const mse = create();
+for (let i=0;i<4000;i++) gap(mse);
+assert.equal(mse.state,"unreadable");
+for (let i=0;i<20;i++) assert.ok(quiet(step(mse,480,i/32,i/32)));
+assert.equal(mse.pending,20);
+assert.ok(mse.port.sent.filter(x=>x.pcm).every(({pcm},i)=>pcm.every(v=>v===i/32)));
+for(let i=0;i<10;i++) reply(mse);
+assert.ok(!quiet(step(mse,480)));
+for (let i=0;i<4000;i++) gap(mse);
+while (mse.pending) reply(mse,.8);
+assert.equal(mse.count,0);
+function recover(work) {
+  for(let i=0;i<8;i++) {
+    assert.ok(quiet(step(work,480)));
+    if (!i) assert.ok(work.port.sent.filter(x=>x.pcm).at(-1).restart);
+    reply(work);
+  }
+  assert.ok(step(work,480).every(b=>b.every(v=>v===.125)));
+  assert.equal(work.state,"filtered");
+}
+recover(mse);
+const slow = create();
+for (let i=0;i<70;i++) assert.ok(quiet(step(slow,480)));
+assert.equal(slow.pending,32);
+assert.equal(slow.active,true);
+while (slow.pending) reply(slow);
+recover(slow);
 const stalled = create();
-for (let i=0;i<60;i++) assert.ok(quiet(step(stalled)));
+for (let i=0;i<805;i++) assert.ok(quiet(step(stalled,480)));
 assert.equal(stalled.active,false);
-assert.equal(stalled.port.sent.filter(x=>x.pcm).length,12);
+assert.equal(stalled.port.sent.filter(x=>x.pcm).length,32);
+assert.equal(stalled.port.sent.at(-1).fault,true);
 const tainted = create();
 for (let i=0;i<105;i++) {
   assert.ok(quiet(step(tainted,480,0,0)));
   tainted.port.onmessage({data:{epoch:2,pcm:new Float32Array(480)}});
 }
-assert.ok(tainted.port.sent.some(x=>x.silent));
+assert.ok(tainted.port.sent.some(x=>x.state==="unreadable"));
 
 async function lifecycle() {
   const handlers = {}, messages = [], statuses = [], nodes = [];
@@ -130,7 +169,26 @@ async function lifecycle() {
   mutations([{addedNodes:[player]}]);
   assert.equal(old.input.target,null);
   await ready();
-  receive({fault:true});
+  for (let i=0;i<12;i++) {
+    const prior = messages.filter(m=>m.start).length;
+    player.seeking=true;
+    event("seeking");
+    assert.equal(player.muted,true);
+    player.seeking=false;
+    event("playing");
+    event("seeked");
+    assert.equal(messages.filter(m=>m.start).length, prior+1);
+    await ready();
+  }
+  const currentToken = () => messages.filter(m=>m.start).at(-1).token;
+  receive({fault:true,token:currentToken()-1});
+  assert.equal(player.muted,false);
+  receive({replaced:true,token:currentToken()});
+  assert.equal(player.muted,true);
+  assert.equal(statuses.at(-1),"waiting");
+  event("playing");
+  await ready();
+  receive({fault:true,token:currentToken()});
   assert.equal(player.muted,true);
   assert.equal(player.input.target,null);
   event("playing");
@@ -152,5 +210,5 @@ async function lifecycle() {
   dropped();
   assert.equal(player.muted,true);
 }
-lifecycle().then(()=>console.log("Voice worklet and media lifecycle passed: frame zero, mono/stereo, delayed and stale epochs, stall, zero input, missing pack, seek, rate, quality, emptied, SPA, player swap, worker and processor failure, DRM, attach failure, disconnect."))
+lifecycle().then(()=>console.log("Voice worklet and media lifecycle passed: frame zero, mono/stereo, delayed and stale epochs, underrun recovery, saturation, 8 s stall, MSE gaps, silent input, 12 loop seeks, missing pack, seek, rate, quality, emptied, SPA, player swap, worker and processor failure, DRM, attach failure, disconnect."))
   .catch(error=>{console.error(error);process.exitCode=1;});

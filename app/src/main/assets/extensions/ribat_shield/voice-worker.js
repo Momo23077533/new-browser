@@ -2,7 +2,7 @@
 "use strict";
 importScripts("isolation.js");
 
-let make, pipeline, epoch;
+let make, pipeline, epoch, channels, used;
 async function load(bytes) {
   const assets = await Promise.all(["filter.bin", "post.bin"].map(async name => {
     const res = await fetch(new URL(name, self.location.href));
@@ -25,11 +25,20 @@ self.onmessage = async ({data}) => {
       await load(data.model);
       postMessage({loaded: true});
     } else if (data.reset) {
-      pipeline?.free();
-      pipeline = ribatPipeline(make, data.channels);
+      // A slow cold start may span several loops. A pristine model needs no reset.
+      if (!pipeline || channels !== data.channels || (used && data.loopEpoch !== epoch)) {
+        pipeline?.free();
+        channels = data.channels;
+        pipeline = ribatPipeline(make, channels);
+        used = false;
+      } else if (used) {
+        pipeline.reprime();
+      }
       epoch = data.epoch;
       postMessage({ready: true, epoch});
     } else if (data.epoch === epoch && pipeline) {
+      if (data.restart) pipeline.reprime();
+      used = true;
       const pcm = pipeline.run(data.pcm);
       postMessage({epoch, pcm}, [pcm.buffer]);
     }

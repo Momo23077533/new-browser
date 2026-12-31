@@ -87,8 +87,8 @@ fun FocusSettings(focus: FocusController) {
                         lineHeight = 40.sp), color = accent)
                     Text(tr(R.string.locked_until) + " · " + Instant.ofEpochMilli(state.untilUtcMs), style = labelStyle)
                 }
-                Caption(if (now == null) tr(R.string.waiting) else "UTC · " + Instant.ofEpochMilli(now).toString().take(19))
-                Caption(focus.status)
+                StatusCaption(if (now == null) tr(R.string.waiting) else "UTC · " + Instant.ofEpochMilli(now).toString().take(19))
+                StatusCaption(focus.status)
                 if (focus.message.isNotBlank()) Text(focus.message, color = accent, style = labelStyle)
             }
         }
@@ -97,14 +97,14 @@ fun FocusSettings(focus: FocusController) {
             Column(Modifier.fillMaxWidth().frame().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(rule.category?.let { categories[it.ordinal] } ?: rule.target, fontWeight = FontWeight.Bold)
                 when (rule.kind) {
-                    RuleKind.ALWAYS_BLOCK -> Caption(tr(R.string.block))
+                    RuleKind.ALWAYS_BLOCK -> StatusCaption(tr(R.string.block))
                     RuleKind.DAILY_QUOTA -> {
                         val left = rule.remaining(state.usage[rule.target], now)
                         LinearProgressIndicator(progress = { left / (60000f * rule.minutes) },
                             modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(8.dp)),
                             color = accent, trackColor = control)
                         Text(remaining(left) + " · " + tr(R.string.remaining), style = numberStyle)
-                        Caption("${rule.minutes} " + tr(R.string.minutes_short) + " · " + rule.zone)
+                        StatusCaption("${rule.minutes} " + tr(R.string.minutes_short) + " · " + rule.zone)
                     }
                     RuleKind.SCHEDULE -> {
                         Text(weekdays.filterIndexed { i, _ -> rule.days and (1 shl i) != 0 }.joinToString(" · "),

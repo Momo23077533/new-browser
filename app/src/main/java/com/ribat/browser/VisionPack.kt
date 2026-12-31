@@ -3,11 +3,9 @@ package com.ribat.browser
 
 import java.io.File
 import java.io.InputStream
-import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.InflaterInputStream
-import javax.net.ssl.HttpsURLConnection
 
 private const val RETAIL = "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1/"
 private fun intel(name: String) = "$RETAIL$name/FP16/$name.bin"
@@ -24,59 +22,34 @@ internal data class VisionFile(val key: String, val url: String, val size: Long,
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) } == sha256
+        return digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it) } == sha256
     }
 
     fun install(file: File, input: InputStream) {
         val part = File(file.parentFile, "$key.part")
         try {
-            part.outputStream().use { sink ->
-                var bytes = 0L
-                val buffer = ByteArray(65536)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    bytes += count
-                    require(bytes <= size)
-                    sink.write(buffer, 0, count)
+            packStep(key, "write") {
+                part.outputStream().use { sink ->
+                    var bytes = 0L
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        val count = packStep(key, "read") { input.read(buffer) }
+                        if (count < 0) break
+                        bytes += count
+                        if (bytes > size) throw PackIntegrity("oversize")
+                        sink.write(buffer, 0, count)
+                    }
+                    if (bytes != size) throw PackIntegrity("truncated")
+                    sink.fd.sync()
                 }
-                sink.fd.sync()
             }
-            require(verified(part))
-            check(part.renameTo(file))
+            packStep(key, "verify") {
+                if (!verified(part)) throw PackIntegrity("SHA-256")
+            }
+            packStep(key, "commit") { check(part.renameTo(file)) }
         } finally {
             part.delete()
         }
-    }
-
-    fun download(file: File) {
-        var target = URL(url)
-        repeat(5) {
-            require(target.protocol == "https" && target.userInfo == null)
-            val connection = target.openConnection() as HttpsURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 15000
-                connection.readTimeout = 30000
-                connection.useCaches = false
-                connection.setRequestProperty("Accept-Encoding", "identity")
-                when (connection.responseCode) {
-                    200 -> {
-                        connection.inputStream.use { install(file, it) }
-                        return
-                    }
-                    301, 302, 303, 307, 308 -> {
-                        target = URL(target, requireNotNull(connection.getHeaderField("Location")))
-                        require(target.host == "huggingface.co" || target.host.endsWith(".hf.co") ||
-                            target.host.endsWith(".huggingface.co") || target.host == "storage.openvinotoolkit.org")
-                    }
-                    else -> error("Pack unavailable")
-                }
-            } finally {
-                connection.disconnect()
-            }
-        }
-        error("Pack redirect limit")
     }
 }
 
@@ -94,19 +67,35 @@ internal class VisionPack(private val root: File, private val asset: (String) ->
             "6bf2e0f64a1d20169736c2836e3a787b12379fdc08ba87f7d94a7a3d58eeefce")
     )
 
-    fun prepare(download: Boolean): String {
-        check(root.isDirectory || root.mkdirs())
+    fun prepare(download: Boolean): String = prepare(download, AndroidHttps, null) {}
+
+    fun prepare(download: Boolean, primary: PackTransport, fallback: PackTransport?,
+                report: (PackFailure) -> Unit): String {
+        packStep("pack", "directory") { check(root.isDirectory || root.mkdirs()) }
         for (item in files) {
             val file = File(root, item.key + ".weights")
-            if (!item.verified(file)) {
-                if (!download) return if (file.exists()) "invalid" else "missing"
-                item.download(file)
+            if (!packStep(item.key, "cache") { item.verified(file) }) {
+                if (!download) {
+                    if (!file.exists()) return "missing"
+                    report(PackFailure(item.key, "cache", PackIntegrity("SHA-256")))
+                    return "invalid"
+                }
+                try {
+                    item.download(file, primary)
+                } catch (failure: PackFailure) {
+                    if (fallback == null || failure.cause is PackIntegrity ||
+                        failure.stage !in listOf("connect", "response", "read")) throw failure
+                    report(failure)
+                    if (!item.verified(file)) item.download(file, fallback)
+                }
             }
-            // These are signed, data-free graphs. External paths are fixed by the APK.
-            val graph = File(root, item.key + ".onnx")
-            asset("vision/" + item.key + ".txt").use { source ->
-                InflaterInputStream(Base64.getMimeDecoder().wrap(source)).use { stream ->
-                    graph.outputStream().use { stream.copyTo(it) }
+            // Graphs are signed assets. Each launch checks all external tensors before use.
+            packStep(item.key, "graph") {
+                val graph = File(root, item.key + ".onnx")
+                asset("vision/" + item.key + ".txt").use { source ->
+                    InflaterInputStream(Base64.getMimeDecoder().wrap(source)).use { stream ->
+                        graph.outputStream().use { stream.copyTo(it) }
+                    }
                 }
             }
         }

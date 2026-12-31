@@ -33,6 +33,7 @@ async function ribatNetworks(filterBytes, postBytes) {
     const addr = post.init();
     return {
       free() { api.df_free(handle); },
+      resetGate() { post.init(); },
       run(input) {
         const ptr = api.__wbindgen_malloc_command_export(1920, 4);
         new Float32Array(api.memory.buffer, ptr, 480).set(input);
@@ -83,12 +84,21 @@ function tonalDetector() {
 function ribatPipeline(make, channels) {
   if (![1, 2].includes(channels)) throw Error("Channels");
   const models = Array.from({length: channels}, make);
-  const tonal = tonalDetector();
+  let tonal = tonalDetector();
   const delay = [], history = [0, 0, 0, 0];
   let dry = 0, wet = 0;
   let speechHold = 0, gain = 0, hang = 0, frames = 0;
   return {
     free() { for (const model of models) model.free(); },
+    // Only within one stream. Keep the expensive separator warm, reset RNNoise,
+    // discard the lookahead and suppress output during the initial filter delay.
+    reprime() {
+      for (const model of models) model.resetGate();
+      tonal = tonalDetector();
+      delay.length = 0;
+      history.fill(0);
+      dry = wet = speechHold = gain = hang = frames = 0;
+    },
     run(input) {
       if (input.length !== 480 * channels || !input.every(Number.isFinite)) throw Error("Input");
       const audio = new Float32Array(input.length);

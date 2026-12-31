@@ -6,6 +6,7 @@ import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
 import javax.imageio.ImageIO;
+import kotlin.Unit;
 
 /** Run production Kotlin preprocessing and classifiers on desktop ONNX Runtime. */
 class Benchmark {
@@ -66,7 +67,30 @@ class Benchmark {
                 out.write(old^1);
             }
             if (!pack.prepare(false).equals("invalid")) throw new AssertionError();
-            System.out.println("Missing, verified, offline and corrupted real pack checks passed");
+            // A late failure must leave the three good files in place even on retry.
+            PackTransport offline = url -> {
+                if (!url.getHost().equals("huggingface.co")) throw new AssertionError("re-downloaded verified file");
+                return new PackResponse(403, null, null, () -> Unit.INSTANCE);
+            };
+            try {
+                pack.prepare(true, offline, null, failure -> Unit.INSTANCE);
+                throw new AssertionError("HTTP failure accepted");
+            } catch (Exception ex) {
+                if (!(ex instanceof PackFailure failure) ||
+                    !failure.getDetail().equals("safety:response · HTTP 403")) throw ex;
+            }
+            for (var item: pack.getFiles().subList(0,3)) {
+                if (!item.verified(new File(work,item.getKey()+".weights"))) throw new AssertionError(item.getKey());
+            }
+            PackTransport retry = url -> {
+                if (!url.getHost().equals("huggingface.co")) throw new AssertionError("unexpected retry");
+                try {
+                    return new PackResponse(200, null, new FileInputStream(new File(dir,"safety.weights")),
+                        () -> Unit.INSTANCE);
+                } catch (IOException ex) { throw new UncheckedIOException(ex); }
+            };
+            if (!pack.prepare(true, retry, null, failure -> Unit.INSTANCE).equals("ready")) throw new AssertionError();
+            System.out.println("Missing, verified, offline, corrupt cache, late failure and selective retry passed");
         } finally {
             for (File file : work.listFiles()) Files.delete(file.toPath());
             Files.delete(work.toPath());

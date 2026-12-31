@@ -41,6 +41,7 @@ if (!isMainThread) {
       }
       assert.deepEqual(await send({model}),{loaded:true});
       const speech = new Float32Array(readFileSync(process.argv[2]+"/speech").buffer);
+      assert.deepEqual(await send({reset:true,epoch:3,channels:1}),{ready:true,epoch:3});
       assert.deepEqual(await send({reset:true,epoch:4,channels:1}),{ready:true,epoch:4});
       let energy = 0;
       for(let n=0;n<180;n++){
@@ -50,6 +51,12 @@ if (!isMainThread) {
         if(n<6) assert.equal(energy,0);
       }
       assert.ok(energy > 1);
+      assert.deepEqual(await send({reset:true,epoch:41,loopEpoch:4,channels:1}),{ready:true,epoch:41});
+      for(let n=0;n<25;n++){
+        const reply = await send({pcm:new Float32Array(480),epoch:41,restart:n===12});
+        assert.equal(reply.epoch,41);
+        assert.ok(reply.pcm.every(v=>v===0), "previous loop leaked through the new gate");
+      }
       for(const channels of [1,2]) {
         const epoch = 4+channels;
         assert.deepEqual(await send({reset:true,epoch,channels}),{ready:true,epoch});
@@ -63,6 +70,6 @@ if (!isMainThread) {
       assert.deepEqual(await send({pcm:new Float32Array(960).fill(NaN),epoch:6}),{fault:true});
     } finally { await worker.terminate(); }
   }
-  roundtrip(true).then(()=>roundtrip(false)).then(()=>console.log("Worker: tamper rejection, real inference, mono/stereo reset, stale epoch rejection and invalid data shutdown passed."))
+  roundtrip(true).then(()=>roundtrip(false)).then(()=>console.log("Worker: tamper rejection, real inference, loop and gap re-prime, mono/stereo reset, stale epoch rejection and invalid data shutdown passed."))
     .catch(e=>{ console.error(e); process.exitCode=1; });
 }

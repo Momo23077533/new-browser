@@ -196,6 +196,11 @@ fun Caption(text: String, color: Color = muted) {
 }
 
 @Composable
+fun StatusCaption(text: String, color: Color = muted) {
+    Text(text, style = labelStyle, color = color)
+}
+
+@Composable
 fun Dot(color: Color) = Box(Modifier.size(8.dp).background(color, CircleShape))
 
 @Composable

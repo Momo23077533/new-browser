@@ -123,8 +123,8 @@ fun StartPage(profile: Profile, privateMode: Boolean, count: Int, rules: Int, lo
                 .padding(start = 17.dp, end = 9.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconMark(Glyph.Search, muted)
-                Text(tr(R.string.search), Modifier.padding(horizontal = 12.dp).weight(1f), color = muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr(R.string.search), Modifier.padding(horizontal = 8.dp).weight(1f), color = muted,
+                    style = MaterialTheme.typography.bodyMedium)
                 Box(Modifier.size(38.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
                     IconMark(Glyph.Next, solidInk, 20.dp)
                 }
@@ -154,7 +154,9 @@ fun StartPage(profile: Profile, privateMode: Boolean, count: Int, rules: Int, lo
                     if (profile.pins.size < 24) Action(Glyph.Plus, R.string.pin_site, accent) { pinDialog = "" }
                 }
                 if (profile.pins.isEmpty()) Caption(tr(R.string.empty_pins))
-                for (row in profile.pins.chunked(4)) {
+                val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+                val columns = if (width < with(androidx.compose.ui.platform.LocalDensity.current) { 420.dp.roundToPx() }) 3 else 4
+                for (row in profile.pins.chunked(columns)) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { url ->
                             val host = domain(url)
@@ -166,10 +168,14 @@ fun StartPage(profile: Profile, privateMode: Boolean, count: Int, rules: Int, lo
                                     else Text(host.take(1).uppercase(), fontSize = 25.sp, fontWeight = FontWeight.Black)
                                 }
                                 Spacer(Modifier.height(5.dp))
-                                Caption(host.substringBefore('.').replaceFirstChar { it.uppercase() })
+                                Text(host.substringBefore('.').replaceFirstChar { it.uppercase() },
+                                    style = labelStyle.copy(fontSize = 12.sp, lineHeight = 17.sp,
+                                        letterSpacing = 0.sp, textDirection = TextDirection.ContentOrLtr),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 Spacer(Modifier.height(23.dp))

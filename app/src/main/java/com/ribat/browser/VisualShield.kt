@@ -2,6 +2,8 @@
 package com.ribat.browser
 
 import android.app.Application
+import android.util.Log
+import org.mozilla.geckoview.GeckoRuntime
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -22,9 +24,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-internal class VisualShield(app: Application, private val scope: CoroutineScope, private val changed: () -> Unit) {
+internal class VisualShield(app: Application, runtime: GeckoRuntime, private val scope: CoroutineScope, private val changed: () -> Unit) {
     private val root = File(app.noBackupFilesDir, "vision-1")
     private val pack = VisionPack(root) { app.assets.open(it) }
+    private val primary = GeckoPackTransport(runtime)
+    var detail by mutableStateOf("")
+        private set
     private val access = Mutex()
     private var network: VisionNetwork? = null
     private var pending = 0
@@ -58,15 +63,31 @@ internal class VisualShield(app: Application, private val scope: CoroutineScope,
             changed()
         }
         scope.launch {
-            state = withContext(Dispatchers.IO) {
+            detail = ""
+            val failures = mutableListOf<String>()
+            fun record(failure: PackFailure) {
+                Log.e("RibatVision", failure.detail, failure.cause)
+                failures += failure.detail
+            }
+            val result = withContext(Dispatchers.IO) {
                 access.withLock {
-                    runCatching {
-                        network?.close()
+                    try {
+                        packStep("pack", "close") { network?.close() }
                         network = null
-                        pack.prepare(download)
-                    }.getOrDefault("invalid")
+                        pack.prepare(download, primary, AndroidHttps, ::record)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        record(error as? PackFailure ?: PackFailure("pack", "prepare", error))
+                        "invalid"
+                    } catch (error: LinkageError) {
+                        record(PackFailure("pack", "runtime", error))
+                        "invalid"
+                    }
                 }
             }
+            detail = failures.joinToString(" → ")
+            state = result
             changed()
         }
     }
@@ -93,15 +114,25 @@ internal class VisualShield(app: Application, private val scope: CoroutineScope,
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportInference(error)
                 false
-            } catch (_: LinkageError) {
+            } catch (error: LinkageError) {
+                reportInference(error)
                 false
             } finally {
                 pending--
             }
             done(accepted && state == "ready")
         }
+    }
+
+    private fun reportInference(error: Throwable) {
+        val failure = PackFailure("pack", "inference", error)
+        if (detail != failure.detail) Log.e("RibatVision", failure.detail, error)
+        detail = failure.detail
     }
 
     private fun sample(bitmap: Bitmap, w: Int, h: Int, face: Region?): IntArray {

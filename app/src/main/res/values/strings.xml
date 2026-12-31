@@ -171,7 +171,7 @@
     <string name="minutes_short">min/day</string>
     <string name="verified">Verified</string>
     <string name="no_quorum">Time unverified</string>
-    <string name="verified_state">State verified · schema 3 · generation %1$d</string>
+    <string name="verified_state">State verified · schema 4 · generation %1$d</string>
     <string name="saving">Saving generation %1$d</string>
     <string name="state_failed">Secure state unavailable</string>
     <string name="updated">Global settings updated</string>

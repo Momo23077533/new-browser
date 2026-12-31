@@ -171,7 +171,7 @@
     <string name="minutes_short">دقيقة يوميًا</string>
     <string name="verified">موثّق</string>
     <string name="no_quorum">الوقت غير موثّق</string>
-    <string name="verified_state">تم التحقق من الحالة · الإصدار ٣ · الجيل %1$d</string>
+    <string name="verified_state">تم التحقق من الحالة · الإصدار ٤ · الجيل %1$d</string>
     <string name="saving">جارٍ حفظ الجيل %1$d</string>
     <string name="state_failed">الحالة الآمنة غير متاحة</string>
     <string name="updated">تم تحديث الإعدادات العامة</string>

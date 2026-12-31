@@ -28,7 +28,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-fun PanelScreen(page: Panel, browser: Browser, prefs: Appearance, show: (Panel?) -> Unit, open: (String) -> Unit) {
+fun PanelScreen(page: Panel, browser: Browser, prefs: Appearance, appearanceScroll: ScrollState,
+                show: (Panel?) -> Unit, open: (String) -> Unit) {
     Column(Modifier.fillMaxSize().background(paper).padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Action(Glyph.Back, R.string.back) {
@@ -46,7 +47,7 @@ fun PanelScreen(page: Panel, browser: Browser, prefs: Appearance, show: (Panel?)
                 Panel.TABS -> Switcher(browser, show)
                 Panel.PROFILES -> Profiles(browser) { show(null) }
                 Panel.HISTORY, Panel.BOOKMARKS -> Library(browser, page == Panel.BOOKMARKS, open)
-                Panel.SETTINGS -> AppearancePage(prefs, show) { VisualPanel(browser); VoicePanel(browser) }
+                Panel.SETTINGS -> AppearancePage(prefs, show, appearanceScroll) { VisualPanel(browser); VoicePanel(browser) }
                 Panel.FOCUS -> FocusSettings(browser.focus)
                 Panel.SHIELD -> Protection(browser, show)
                 Panel.LAB -> Diagnostics(browser, open) { show(null); browser.fixture() }

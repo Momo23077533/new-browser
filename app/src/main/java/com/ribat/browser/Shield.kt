@@ -33,7 +33,7 @@ class Shield(private val runtime: GeckoRuntime, app: android.app.Application,
     var pack by mutableStateOf("checking")
         private set
 
-    internal val visual = VisualShield(app, scope) { worker?.let(::send) }
+    internal val visual = VisualShield(app, runtime, scope) { worker?.let(::send) }
 
     fun download() {
         if (!ready || pack !in listOf("missing", "invalid")) return

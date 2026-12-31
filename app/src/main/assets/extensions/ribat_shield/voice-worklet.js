@@ -1,25 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 "use strict";
 
+const FRAME = 480, CAPACITY = 32, RESERVE = 8;
+
 class RibatVoice extends AudioWorkletProcessor {
   constructor({processorOptions: {channels, epoch}}) {
     super();
     this.channels = channels;
     this.epoch = epoch;
-    this.input = new Float32Array(480 * channels);
-    this.message = {epoch, pcm: this.input};
-    this.queue = new Array(16);
+    this.input = new Float32Array(FRAME * channels);
+    this.queue = new Array(CAPACITY);
     this.front = this.count = this.read = this.write = this.pending = this.quiet = 0;
+    this.discard = this.unanswered = 0;
     this.active = sampleRate === 48000;
-    this.primed = false;
+    this.primed = this.started = this.restart = false;
+    this.state = "warming";
     this.port.onmessage = ({data}) => {
       if (!this.active || data.epoch !== epoch) return;
-      if (data.stop || !this.pending || data.pcm?.length !== this.input.length || this.count === 16)
-        return this.fail();
+      if (data.stop || !this.pending || data.pcm?.length !== this.input.length) return this.fail();
       this.pending--;
-      this.queue[(this.front + this.count++) & 15] = data.pcm;
-      if (this.count >= 5) this.primed = true;
+      this.unanswered = 0;
+      // The single worker returns one block per request in FIFO order.
+      if (this.discard) { this.discard--; return; }
+      if (this.count === CAPACITY) this.advance();
+      this.queue[(this.front + this.count++) % CAPACITY] = data.pcm;
+      if (this.count >= RESERVE) this.primed = true;
     };
+  }
+  advance() {
+    this.read = 0;
+    this.front = (this.front + 1) % CAPACITY;
+    this.count--;
+  }
+  report(state) {
+    if (this.state === state) return;
+    this.state = state;
+    this.port.postMessage({state});
+  }
+  discontinuity() {
+    this.discard = this.pending;
+    this.count = this.read = this.write = 0;
+    this.primed = false;
+    this.restart = this.started;
   }
   fail() {
     this.active = false;
@@ -30,36 +52,47 @@ class RibatVoice extends AudioWorkletProcessor {
     const output = outputs[0], input = inputs[0];
     for (let c = 0; c < output.length; c++) output[c].fill(0);
     if (!this.active) return false;
+    const frames = output[0].length;
     if (!input.length) {
-      if ((this.quiet += output[0].length) > 48000) this.fail();
+      // MSE can disconnect the source for an arbitrary interval during a handoff.
+      this.discontinuity();
+      this.unanswered = 0;
+      this.quiet += frames;
+      this.report(this.quiet >= sampleRate ? "unreadable" : "warming");
       return true;
     }
-    for (let i = 0; i < output[0].length; i++) {
+    if (this.pending && (this.unanswered += frames) >= 8 * sampleRate) {
+      this.fail();
+      return false;
+    }
+    for (let i = 0; i < frames; i++) {
       const l = input[0][i], r = input.length > 1 ? input[1][i] : l;
       if (!Number.isFinite(l+r)) { this.fail(); break; }
       this.quiet = l || r ? 0 : this.quiet + 1;
-      if (this.quiet === 48000) this.port.postMessage({silent:true});
-      if (!this.quiet && this.wasQuiet) this.port.postMessage({audible:true});
-      this.wasQuiet = this.quiet >= 48000;
       this.input[this.write] = this.channels === 1 ? (l+r)*.5 : l;
-      if (this.channels === 2) this.input[480+this.write] = r;
-      if (++this.write === 480) {
-        if (++this.pending > 12) { this.fail(); break; }
-        this.port.postMessage(this.message);
-        this.write = 0;
+      if (this.channels === 2) this.input[FRAME+this.write] = r;
+      if (++this.write === FRAME) {
+        if (this.pending === CAPACITY || this.discard) {
+          // Bound latency and memory. Never fill a hole with dry audio.
+          this.discontinuity();
+        } else {
+          const pcm = this.input.slice();
+          this.port.postMessage({epoch:this.epoch, pcm, restart:this.restart}, [pcm.buffer]);
+          this.pending++;
+          this.started = true;
+          this.restart = false;
+          this.write = 0;
+        }
       }
+      if (!this.count) this.primed = false;
       if (!this.primed) continue;
-      if (!this.count) { this.fail(); break; }
       const block = this.queue[this.front];
       for (let c=0; c<output.length; c++) {
-        output[c][i] = block[(c % this.channels)*480 + this.read];
+        output[c][i] = block[(c % this.channels)*FRAME + this.read];
       }
-      if (++this.read === 480) {
-        this.read = 0;
-        this.front = (this.front+1)&15;
-        this.count--;
-      }
+      if (++this.read === FRAME) this.advance();
     }
+    this.report(this.quiet >= sampleRate ? "unreadable" : this.primed ? "filtered" : "warming");
     return this.active;
   }
 }

@@ -41,7 +41,7 @@ class RenderTest {
             }
             val view = activity.window.decorView
             val w = if (rtl) 720 else 780
-            val h = if (name.endsWith("controls")) 1936 else 1688
+            val h = if (name.startsWith("ar-phone")) 1600 else if (name.endsWith("controls")) 1936 else 1688
             fun size(v: Int) = MeasureSpec.makeMeasureSpec(v, MeasureSpec.EXACTLY)
             view.measure(size(w), size(h))
             view.layout(0, 0, w, h)
@@ -175,5 +175,51 @@ class RenderTest {
         assertEquals(1, restored.accent)
         assertTrue(restored.bold && restored.top)
         owner.pause().stop().destroy()
+    }
+
+    @Test @Config(qualifiers = "ar-rEG-ldrtl-w360dp-h800dp-xhdpi")
+    fun remountSettingsAfterVoicePolicyChange() {
+        // Use separate compositions, as happens across a readiness transition.
+        val scroll = androidx.compose.foundation.ScrollState(840)
+        for (enabled in listOf(false, true)) {
+            capture("ar-phone-scroll-$enabled", rtl = true) { activity ->
+                Column(Modifier.padding(18.dp)) {
+                    AppearancePage(remember { Appearance(activity) }, {}, scroll) {
+                        VisualControls(com.ribat.core.VisionMode.BALANCED, "ready", false, true, false, {}, {})
+                        VoiceControls(com.ribat.core.VoiceSettings(enabled), "ready", false, true, "waiting",
+                            false, { _, _ -> }, {})
+                    }
+                }
+            }
+            assertEquals(840, scroll.value)
+            assertTrue(scroll.maxValue > 840)
+        }
+    }
+
+    @Test @Config(qualifiers = "ar-rEG-ldrtl-w360dp-h800dp-xhdpi")
+    fun compactArabicHandset() {
+        capture("ar-phone-home", rtl = true) { Home() }
+        capture("ar-phone-settings", rtl = true) { activity ->
+            Column(Modifier.padding(18.dp)) {
+                AppearancePage(remember { Appearance(activity) }, {})
+            }
+        }
+        capture("ar-phone-status", rtl = true) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((host, state) in listOf("google.com" to "waiting", "m.youtube.com" to "failed",
+                    "httpbin.org" to "filtered")) {
+                    Chrome("https://$host/", false, true, false, false, 12, Modifier, {}, {}, {}, {},
+                        voiceStatus(state, "ready"))
+                }
+                Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusCaption("UTC · 2026-12-31T08:59:59")
+                    StatusCaption(tr(R.string.verified_state, 238))
+                    VoiceControls(com.ribat.core.VoiceSettings(true), "ready", false, true, "waiting",
+                        false, { _, _ -> }, {})
+                    VisualControls(com.ribat.core.VisionMode.STRICT, "invalid", false, true, true, {}, {},
+                        "face:connect · SSLHandshakeException")
+                }
+            }
+        }
     }
 }

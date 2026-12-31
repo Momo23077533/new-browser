@@ -27,17 +27,18 @@ private fun Options(labels: List<Int>, selected: Int, select: (Int) -> Unit) {
         labels.forEachIndexed { index, label ->
             val active = selected == index
             Box(Modifier.weight(1f).tap { select(index) }.background(if (active) card else Color.Transparent, CircleShape),
-                contentAlignment = Alignment.Center) { Caption(tr(label), if (active) ink else muted) }
+                contentAlignment = Alignment.Center) { StatusCaption(tr(label), if (active) ink else muted) }
         }
     }
 }
 
 @Composable
-fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit, voicePanel: @Composable () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit, scroll: ScrollState = rememberScrollState(),
+                   voicePanel: @Composable () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll),
         verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Text(tr(R.string.appearance), style = titleStyle)
-        Caption(tr(R.string.theme))
+        StatusCaption(tr(R.string.theme))
         Options(ThemeMode.entries.map { it.label }, prefs.theme.ordinal) { prefs.update(mode = ThemeMode.entries[it]) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr(R.string.accent), Modifier.weight(1f))
@@ -51,9 +52,9 @@ fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit, voicePanel: @Compos
                 }
             }
         }
-        Caption(tr(R.string.position))
+        StatusCaption(tr(R.string.position))
         Options(listOf(R.string.bottom, R.string.top), if (prefs.top) 1 else 0) { prefs.update(above = it == 1) }
-        Caption(tr(R.string.style_mode))
+        StatusCaption(tr(R.string.style_mode))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(false, true).forEach { bold ->
                 val active = bold == prefs.bold
@@ -74,7 +75,7 @@ fun AppearancePage(prefs: Appearance, show: (Panel) -> Unit, voicePanel: @Compos
                             }
                         }
                     }
-                    Caption(tr(if (bold) R.string.neo else R.string.refined), if (active) accent else ink)
+                    StatusCaption(tr(if (bold) R.string.neo else R.string.refined), if (active) accent else ink)
                 }
             }
         }
@@ -104,7 +105,7 @@ fun Protection(browser: Browser, show: (Panel) -> Unit) {
                 tr(if (state.locked) R.string.locked else R.string.unlocked)) { show(Panel.FOCUS) }
         }
         VisualPanel(browser)
-        Caption(tr(R.string.short_feeds))
+        StatusCaption(tr(R.string.short_feeds))
         Column(Modifier.fillMaxWidth().frame()) {
             @Composable fun option(id: Int, checked: Boolean, update: (Boolean) -> Unit) {
                 val enabled = browser.ready && !browser.busy && !(checked && state.locked)
@@ -139,11 +140,13 @@ fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Column(Modifier.fillMaxWidth().frame().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Caption(tr(R.string.context))
+                StatusCaption(tr(R.string.context))
                 Text(tab.contextId, style = numberStyle)
                 Text(tr(R.string.revision) + " · " + shield.revision, color = accent)
                 Text(tr(R.string.background) + " " + shield.backgroundAck + "  /  " + tr(R.string.document) + " " + tab.ack)
                 Text(browser.persistence, style = labelStyle)
+                Text(tr(R.string.vision_title) + " · " + visionPackStatus(shield.visual.state), style = labelStyle)
+                VisionDetail(shield.visual.detail)
                 Text(clock + " · " + browser.sampleStatus, style = labelStyle)
                 if (browser.cleanup.isNotEmpty()) Text(browser.cleanup)
             }
@@ -152,7 +155,7 @@ fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
                 TextButton(onClick = { browser.updatePolicy() }, enabled = !browser.busy) { Text(tr(R.string.next_revision)) }
             }
             Text(tr(R.string.probe_note), color = muted, style = labelStyle)
-            if (browser.voice.enabled) Caption(tr(R.string.voice_probe))
+            if (browser.voice.enabled) StatusCaption(tr(R.string.voice_probe))
             Entry(Glyph.Lab, tr(R.string.probe), enabled = !browser.voice.enabled,
                 end = { Switch(shield.diagnostics, null, enabled = !browser.voice.enabled) }) {
                 shield.configure(!shield.diagnostics, false)
@@ -167,7 +170,7 @@ fun Diagnostics(browser: Browser, open: (String) -> Unit, fixture: () -> Unit) {
             }
             HorizontalDivider()
         }
-        if (tab.events.isEmpty()) item { Caption(tr(R.string.empty_lab)) }
+        if (tab.events.isEmpty()) item { StatusCaption(tr(R.string.empty_lab)) }
         items(tab.events) { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -205,11 +208,11 @@ internal fun VoiceControls(settings: com.ribat.core.VoiceSettings, pack: String,
             IconMark(if (locked) Glyph.Lock else Glyph.Lab, if (settings.enabled) accent else ink)
             Column(Modifier.weight(1f)) {
                 Text(tr(R.string.isolation), fontWeight = FontWeight.Bold)
-                Caption(status)
+                StatusCaption(status)
             }
             Switch(settings.enabled, null, enabled = enabled && !locked)
         }
-        if (locked) Caption(tr(R.string.voice_locked))
+        if (locked) StatusCaption(tr(R.string.voice_locked))
         if (!compact) {
             Text(tr(R.string.voice_only), fontWeight = FontWeight.Bold)
             Text(tr(R.string.voice_hint), style = labelStyle, color = muted)
@@ -219,7 +222,7 @@ internal fun VoiceControls(settings: com.ribat.core.VoiceSettings, pack: String,
             Text(tr(R.string.voice_download_hint), style = labelStyle, color = muted)
         }
         if (!compact || settings.enabled) {
-            Caption(tr(when (pack) {
+            StatusCaption(tr(when (pack) {
                 "missing" -> R.string.pack_missing
                 "downloading" -> R.string.pack_fetch
                 "ready" -> R.string.pack_ready
@@ -246,12 +249,13 @@ fun VisualPanel(browser: Browser, compact: Boolean = false) {
     val visual = browser.shield.visual
     VisualControls(browser.vision, visual.state, browser.focus.live.locked,
         browser.ready && !browser.busy && !browser.focus.transferring, compact,
-        browser.focus::vision, visual::download)
+        browser.focus::vision, visual::download, visual.detail)
 }
 
 @Composable
 internal fun VisualControls(mode: VisionMode, pack: String, locked: Boolean, enabled: Boolean,
-                            compact: Boolean, change: (VisionMode) -> Unit, download: () -> Unit) {
+                            compact: Boolean, change: (VisionMode) -> Unit, download: () -> Unit,
+                            detail: String = "") {
     val active = mode != VisionMode.OFF
     val toggle = enabled && !(locked && active)
     val levels = listOf(R.string.vision_low, R.string.vision_medium, R.string.vision_high)
@@ -262,11 +266,11 @@ internal fun VisualControls(mode: VisionMode, pack: String, locked: Boolean, ena
             IconMark(if (locked && active) Glyph.Lock else Glyph.Shield, if (active) accent else ink)
             Column(Modifier.weight(1f)) {
                 Text(tr(R.string.vision_title), fontWeight = FontWeight.Bold)
-                Caption(tr(if (active) levels[mode.code - 1] else R.string.voice_off))
+                StatusCaption(tr(if (active) levels[mode.code - 1] else R.string.voice_off))
             }
             Switch(active, null, enabled = toggle)
         }
-        if (locked && active) Caption(tr(R.string.voice_locked))
+        if (locked && active) StatusCaption(tr(R.string.voice_locked))
         if (!compact) {
             Text(tr(R.string.vision_hint), style = labelStyle, color = muted)
             Options(levels, mode.code - 1) {
@@ -276,15 +280,25 @@ internal fun VisualControls(mode: VisionMode, pack: String, locked: Boolean, ena
             Text(tr(R.string.vision_privacy), style = labelStyle, color = muted)
         }
         if (!compact || active) {
-            Caption(tr(when (pack) {
-                "ready" -> R.string.vision_ready
-                "missing" -> R.string.vision_required
-                "downloading" -> R.string.pack_fetch
-                "invalid" -> R.string.pack_error
-                else -> R.string.vision_check
-            }))
+            StatusCaption(visionPackStatus(pack))
+            VisionDetail(detail)
             if (pack == "missing" || pack == "invalid") Primary(tr(R.string.vision_get),
                 Modifier.fillMaxWidth(), enabled, action = download)
         }
     }
+}
+
+@Composable
+private fun visionPackStatus(pack: String) = tr(when (pack) {
+    "ready" -> R.string.vision_ready
+    "missing" -> R.string.vision_required
+    "downloading" -> R.string.pack_fetch
+    "invalid" -> R.string.pack_error
+    else -> R.string.vision_check
+})
+
+@Composable
+private fun VisionDetail(detail: String) {
+    if (detail.isNotEmpty()) Text(detail, color = accent,
+        style = labelStyle.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
 }

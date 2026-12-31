@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BrowserScreen(browser: Browser, prefs: Appearance) {
     var panel by remember { mutableStateOf<Panel?>(null) }
+    // A policy change temporarily removes the panel while the extension acknowledges it.
+    val appearanceScroll = rememberScrollState()
     val tab = browser.active
     if (tab == null || !browser.ready) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -184,7 +186,7 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
                     listOfNotNull(
                         if (browser.vision.code > 0) visualStatus(tab.visualState, browser.shield.visual.state) else null,
                         if (browser.voice.enabled) voiceStatus(tab.voiceState, browser.shield.pack) else null
-                    ).joinToString(" · ").ifEmpty { null })
+                    ).joinToString("\n").ifEmpty { null })
             }
         }
     }
@@ -255,7 +257,7 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
             awaitPointerEventScope {
                 while (true) awaitPointerEvent(PointerEventPass.Final)
             }
-        }) { PanelScreen(page, browser, prefs, ::show, ::navigate) }
+        }) { PanelScreen(page, browser, prefs, appearanceScroll, ::show, ::navigate) }
     } else if (panel != null) {
         MenuSheet(browser, tab, panel == Panel.SITE, ::show) { show(null); finding = true }
     }
@@ -265,7 +267,7 @@ private fun BrowserScreen(browser: Browser, prefs: Appearance) {
 internal fun Chrome(address: String, privateMode: Boolean, secure: Boolean, loading: Boolean,
                     blocked: Boolean, count: Int, gestures: Modifier, edit: () -> Unit, show: (Panel) -> Unit,
                     stop: () -> Unit, reload: () -> Unit, voiceLabel: String? = null) {
-    Row(Modifier.fillMaxWidth().background(paper).padding(horizontal = 7.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().background(paper).padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).then(gestures).clip(RoundedCornerShape(24.dp))
             .background(if (privateMode) Color(0xFF243043) else control),
@@ -275,9 +277,10 @@ internal fun Chrome(address: String, privateMode: Boolean, secure: Boolean, load
                 R.string.site_info, if (secure && !privateMode) accent else tint) { show(Panel.SITE) }
             Column(Modifier.weight(1f).tap(action = edit), verticalArrangement = Arrangement.Center) {
                 Text(domain(address).ifBlank { tr(R.string.app_name) }, color = tint,
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.ContentOrLtr),
+                    style = labelStyle.copy(textDirection = TextDirection.ContentOrLtr, letterSpacing = 0.sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (voiceLabel != null) Caption(voiceLabel, if (privateMode) Color.White else accent)
+                if (voiceLabel != null) Text(voiceLabel, color = if (privateMode) Color.White else accent,
+                    style = labelStyle.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp))
             }
             if (loading) Action(Glyph.Close, R.string.stop, tint, onClick = stop)
             else Action(Glyph.Refresh, R.string.reload, tint, !blocked, reload)
@@ -300,7 +303,7 @@ private fun AddressEditor(initial: String, dismiss: () -> Unit, navigate: (Strin
                 singleLine = true, cursorBrush = SolidColor(accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigate(value.text) }),
-                decorationBox = { inner -> Box { if (value.text.isEmpty()) Caption(tr(R.string.search)); inner() } })
+                decorationBox = { inner -> Box { if (value.text.isEmpty()) StatusCaption(tr(R.string.search)); inner() } })
             Action(Glyph.Close, R.string.clear) { value = TextFieldValue("") }
         }
         Action(Glyph.Next, R.string.go, accent, value.text.isNotBlank()) { navigate(value.text) }
